@@ -127,10 +127,16 @@ def insert_pin(conn: sqlite3.Connection, pin: Pin) -> bool:
         return False
     
     cursor = conn.cursor()
-    cursor.execute("""
-        INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url, source_date, rating, source_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (pin.pin_id, pin.file_id, pin.file_extension, pin.pinterest_url, pin.original_url, pin.source_date, pin.rating, pin.source_url))
+    try:
+        cursor.execute("""
+            INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url, source_date, rating, source_url)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (pin.pin_id, pin.file_id, pin.file_extension, pin.pinterest_url, pin.original_url, pin.source_date, pin.rating, pin.source_url))
+    except sqlite3.IntegrityError:
+        # `pin_id` is unique and another request stored this pin between our lookup and
+        # the insert: that is the same outcome as finding it above, not a server error
+        conn.rollback()
+        return False
     
     return True
 

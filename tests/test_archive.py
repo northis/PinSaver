@@ -99,6 +99,42 @@ def test_deleted_pin_is_restored_without_rating_bump(conn: sqlite3.Connection) -
     assert row["rating"] == 3
 
 
+def test_insert_of_a_pin_stored_meanwhile_is_not_an_error(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two requests for one pin can both miss the lookup; the insert must not raise."""
+    pin = models.Pin(
+        pin_id=PIN_ID,
+        file_id=FILE_ID,
+        file_extension="jpg",
+        pinterest_url=f"https://pinterest.com/pin/{PIN_ID}/",
+        original_url=ORIGINAL_URL,
+        source_date=0,
+    )
+    winner = sqlite3.connect(models.get_db_path())
+    assert models.insert_pin(winner, pin)
+    winner.commit()
+    winner.close()
+
+    # The loser looked for the pin before the winner committed
+    monkeypatch.setattr(models, "pin_exists", lambda *_: False)
+
+    assert models.insert_pin(conn, pin) is False
+    assert conn.execute("SELECT COUNT(*) AS n FROM pins").fetchone()["n"] == 1
+
+
+def test_a_pin_stored_by_another_request_is_a_repeat_save(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever stored it, the answer is `exists`, which the extension shows as such."""
+    monkeypatch.setattr(archive, "insert_pin", lambda connection, pin: False)
+
+    result = archive.add_pin_from_url(conn, PIN_ID, ORIGINAL_URL, client_with(only_original))
+
+    assert result.status == "exists"
+    assert result.message == f"Pin {PIN_ID} already exists in archive"
+
+
 def test_missing_original_falls_back_to_a_size(conn: sqlite3.Connection, data_dir: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == SIZED_URL:

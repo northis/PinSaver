@@ -281,7 +281,7 @@ def add_pin_from_url(
             original_path = originals_path / f"{file_id}.{prepared.original_extension}"
             original_path.write_bytes(prepared.original)
 
-    insert_pin(conn, Pin(
+    inserted = insert_pin(conn, Pin(
         pin_id=pin_id,
         file_id=file_id,
         file_extension=extension,
@@ -290,6 +290,17 @@ def add_pin_from_url(
         source_date=int(time.time()),
     ))
     conn.commit()
+
+    if not inserted:
+        # The pin appeared between our lookup and the insert: another request stored it
+        # first (one click can send the same pin twice), and the answer is a repeat save
+        return AddResult(
+            status="exists",
+            message=f"Pin {pin_id} already exists in archive",
+            pin_id=pin_id,
+            file_id=file_id,
+            file_extension=extension,
+        )
 
     return AddResult(
         status="added",

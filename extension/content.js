@@ -12,6 +12,7 @@
     let pinFileIds = new Map(); // pin_id -> best known file_id
     let checkedPins = new Map(); // pin_id -> file_id used in the last successful check
     let inFlightPins = new Set(); // pin ids currently being checked
+    let savingPins = new Set(); // pin ids with a save in flight
     let iconPinIds = new Set(); // pin ids that already have an icon in the DOM
     let checkDebounceTimer = null;
     let retryTimer = null;
@@ -256,8 +257,13 @@
             return;
         }
 
+        // One click can match several selectors above (a wrapper and the button inside
+        // it), and each match has its own listener: send the pin once.
+        if (savingPins.has(pinId)) return;
+        savingPins.add(pinId);
+
         // Save to archive (don't prevent default - let Pinterest save work too)
-        saveToArchive(pinId, originalUrl);
+        saveToArchive(pinId, originalUrl).finally(() => savingPins.delete(pinId));
     }
 
     /**
