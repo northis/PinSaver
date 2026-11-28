@@ -1,0 +1,17 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: northis/.github/.github/workflows/python-release.yml@master
+    with:
+      # The tests import modules from src/ directly; there is no installed
+      # package, so the generic gate cannot run them. Give this repo its own
+      # ci.yml when it needs a test gate.
+      test: false

@@ -135,3 +135,7 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
   from scripts, and run `python src/backup.py` before risky operations.
 - The server has no authentication and binds `0.0.0.0` by default — keep it on a trusted network and
   never expose it to the internet.
+
+## Releases
+
+Do not edit versions, tags or release notes. CI releases on every push to `master`: minor bump, tag, GitHub Release. Just commit and push.
