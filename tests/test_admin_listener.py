@@ -44,7 +44,7 @@ def _wait_until_ready(port: int, deadline: float) -> None:
     pytest.fail(f"server on port {port} did not start")
 
 
-def test_run_servers_binds_both_ports(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_servers_binds_both_ports(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sockets = iter([server._bind("127.0.0.1", 0), server._bind("127.0.0.1", 0)])
     monkeypatch.setattr(server, "_bind", lambda host, port: next(sockets))
     monkeypatch.setattr(server, "ADMIN_PORT", 8001)
@@ -61,7 +61,9 @@ def test_run_servers_binds_both_ports(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(sock.fileno() == -1 for sock in captured["sockets"])  # closed in the finally
 
 
-def test_run_servers_without_the_admin_port(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_run_servers_without_the_admin_port(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """PINSAVER_ADMIN_PORT=0 (or a port equal to the site's) leaves a single listener."""
     sockets = iter([server._bind("127.0.0.1", 0)])
     monkeypatch.setattr(server, "_bind", lambda host, port: next(sockets))

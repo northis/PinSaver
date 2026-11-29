@@ -1,4 +1,5 @@
 # The archive itself is mounted from the host, never baked into the image.
+data/
 originals/
 backups/
 *.db

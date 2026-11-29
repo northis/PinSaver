@@ -251,6 +251,15 @@ if ($target -ne $origin) {
 }
 $short = $target.Substring(0, 7)
 
+# The archive moved into data/ in 2.20. Deploying first would mount an empty directory and the
+# site would come up with no pins - and the rollback image would do the same. Stop before that.
+$legacyDb = Join-Path $Repo "pinterest_archive.db"
+$dataDb = Join-Path $Repo "data/pinterest_archive.db"
+if ((Test-Path $legacyDb) -and -not (Test-Path $dataDb)) {
+    throw ("the archive is still in the repository root: stop the site " +
+        "(docker compose down), run 'python src\migrate_data_dir.py', then start this update again")
+}
+
 $versionFile = (Invoke-Git @("show", "${target}:src/buildinfo.py") | Out-String)
 if ($versionFile -notmatch '__version__\s*=\s*"([^"]+)"') {
     throw "cannot read __version__ from src/buildinfo.py at $short"

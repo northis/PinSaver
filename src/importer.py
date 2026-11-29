@@ -5,21 +5,8 @@ Parses HTML files and imports pins into SQLite database.
 import sqlite3
 from pathlib import Path
 
-from models import Pin, get_db_path, init_db, insert_pin, get_pin_count
+from models import Pin, get_db_path, get_originals_path, init_db, insert_pin, get_pin_count
 from parser import parse_html_file, get_html_files
-
-
-def get_originals_path(base_path: Path) -> Path:
-    """
-    Get the path to the originals folder.
-    
-    Args:
-        base_path: The base Pinterest archive directory.
-    
-    Returns:
-        Path to the originals folder.
-    """
-    return base_path / "originals"
 
 
 #: Extensions looked up for a pin from the export, after the one it names.
@@ -58,7 +45,8 @@ def import_pins(base_path: Path, db_path: Path | None = None) -> dict:
     Pins without corresponding files in originals/ are skipped.
     
     Args:
-        base_path: The base Pinterest archive directory.
+        base_path: The directory the HTML export was unpacked into. The archive itself is
+            read and written where `models` says it is — `data/`, or PINSAVER_DATA_DIR.
         db_path: Optional path to the database file.
     
     Returns:

@@ -15,7 +15,8 @@ marks already-archived pins in favorites and pushes the archive back to Pinteres
 | `tests/` | offline pytest suite (`PINSAVER_DATA_DIR` points it at a temporary directory) |
 | `Dockerfile`, `docker-compose.yml` | the image (runtime only) and how it runs: the archive is bind-mounted |
 | `deploy/` | host-side update script (`windows/update.ps1`) and the sitehub fragment (`sitehub/pinsaver.yml`) |
-| `originals/`, `pinterest_archive.db`, `backups/` | data — never committed |
+| `data/` | the archive: `pinterest_archive.db`, `originals/`, `backups/`, `perf.jsonl` — never
+  committed; it is the directory the container mounts as `/data` |
 
 ## Commands
 
@@ -28,6 +29,7 @@ python src/backup.py                            # incremental backup into backup
 python src/updateDelete.py                      # mark pins deleted from Pinterest (needs chromium)
 python src/importer.py                          # rebuild the database from a Pinterest HTML export
 python src/migrate_duplicates.py                # merge duplicates by file_id
+python src/migrate_data_dir.py                  # move the archive from the repo root into data/
 python src/convert_heic.py                      # convert stored HEIC originals to JPEG
 python src/repair_images.py                     # re-download originals missing from originals/
 python tools/bump_version.py X.Y.Z              # bump the version everywhere
@@ -87,8 +89,8 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
   `pinsaver-pwa` router in sitehub (`deploy/sitehub/pinsaver.yml`). Google's WebAPK builder fetches
   them without a session; without them Android cannot install the app. Everything else, including
   `/api/*`, `/images/*` and `/share`, stays behind the JWT check.
-- The archive is never baked into the image: `docker-compose.yml` mounts the working copy as `/data`
-  and the image sets `PINSAVER_DATA_DIR=/data`. The container has no git and no `docker.sock`; the
+- The archive is never baked into the image: `docker-compose.yml` mounts the archive directory `data/`
+  as `/data` and the image sets `PINSAVER_DATA_DIR=/data`. The container has no git and no `docker.sock`; the
   commit it reports comes from `.git/HEAD` and `refs/`, which `.dockerignore` keeps in the build
   context, or from the `PINSAVER_COMMIT` build arg that `update.ps1` passes.
 - Mutating endpoints require `X-PinSaver-Request: 1` and reject foreign `http(s)` origins. Any new
@@ -132,9 +134,9 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 
 - The working copy **is** production: never run `git reset`, `git clean`, `git stash` or
   `git checkout` here unless the user explicitly asks.
-- Never commit `pinterest_archive.db`, `originals/`, `backups/`, `testPages/` or `.env`.
-- `pinterest_archive.db` is a live SQLite file next to the running server: don't rewrite or delete it
-  from scripts, and run `python src/backup.py` before risky operations.
+- Never commit `data/` (the archive), `testPages/` or `.env`.
+- `data/pinterest_archive.db` is a live SQLite file next to the running server: don't rewrite or delete
+  it from scripts, and run `python src/backup.py` before risky operations.
 - The server has no authentication and binds `0.0.0.0` by default — keep it on a trusted network and
   never expose it to the internet.
 

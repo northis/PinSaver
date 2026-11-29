@@ -37,8 +37,9 @@ services:
       PINSAVER_DATA_DIR: /data
       PINSAVER_REPO_URL: "${PINSAVER_REPO_URL:-}"
     volumes:
-      # database (with its journal files), originals/ and backups/ stay on the host
-      - "${PINSAVER_HOST_DATA_DIR:-.}:/data"
+      # database (with its journal files), originals/ and backups/ stay on the host, in the
+      # archive directory `data/` that the host scripts use too (src/models.get_base_path)
+      - "${PINSAVER_HOST_DATA_DIR:-./data}:/data"
     logging:
       driver: json-file
       options:

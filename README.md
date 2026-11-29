@@ -40,7 +40,7 @@ Chrome, которое сохраняет пины прямо со страни�
 | `Dockerfile`, `docker-compose.yml` | сборка образа и запуск: в образ идёт только рантайм, архив монтируется с хоста |
 | `deploy/` | хостовые скрипты и конфиги: `windows/update.ps1`, `sitehub/pinsaver.yml` |
 | `tests/` | офлайн-тесты (pytest): архив не трогают, сети не требуют |
-| `originals/`, `pinterest_archive.db`, `backups/` | данные, в git не попадают |
+| `data/` | архив: `pinterest_archive.db`, `originals/`, `backups/`, `perf.jsonl` — в git не попадает, в контейнере монтируется как `/data` |
 
 ## Быстрый старт
 
@@ -81,7 +81,7 @@ PORT=8000
 python src/models.py
 ```
 
-Появятся `pinterest_archive.db` и папка `originals/` для картинок.
+Появятся `data/pinterest_archive.db` и папка `data/originals/` для картинок.
 
 ### 4. Запустить сервер
 
@@ -111,7 +111,9 @@ docker compose up -d --build
 ```
 
 В образ идёт только рантайм (`src/requirements.txt`), а архив — база, `originals/` и `backups/` —
-монтируется с хоста как `/data`, поэтому пересборка и удаление контейнера данные не трогают.
+монтируется с хоста как `/data`, поэтому пересборка и удаление контейнера данные не трогают. Монтируется
+каталог `data/` в корне репозитория (`PINSAVER_HOST_DATA_DIR`, по умолчанию `./data`) — тот самый, с
+которым работают хостовые скрипты, поэтому внутри контейнера и на хосте это один и тот же каталог.
 Порт публикуется дважды, и это осознанно: `127.0.0.1:8000` нужен расширению (обязательные права
 манифеста — только pinterest и localhost), а `${PINSAVER_BIND_ADDR}:8000` — Traefik'у на хосте
 sitehub, куда тот ходит по VPN. Публичного адреса в обязательных правах нет: его выдаёт Chrome в
@@ -501,10 +503,11 @@ python tools/make_pwa_icons.py
 | Команда | Что делает |
 | --- | --- |
 | `python src/server.py` | сайт и API на `HOST:PORT` из `.env` |
-| `python src/models.py` | создать базу и папку `originals/` |
+| `python src/models.py` | создать базу и папку `data/originals/` |
 | `python src/importer.py` | импорт пинов из HTML-экспорта Pinterest |
 | `python src/updateDelete.py` | пометить пины, удалённые с Pinterest |
-| `python src/backup.py` | инкрементальный бэкап в `backups/` |
+| `python src/backup.py` | инкрементальный бэкап в `data/backups/` |
+| `python src/migrate_data_dir.py` | перенести архив из корня репозитория в `data/` (`--dry-run` — только показать) |
 | `python src/migrate_duplicates.py` | схлопнуть дубликаты по `file_id` |
 | `python src/convert_heic.py` | перевести сохранённые HEIC в JPEG (и поправить базу) |
 | `python src/repair_images.py` | проверить, что у каждого пина есть файл в `originals/`, и докачать пропавшие (`--dry-run` — только показать) |
@@ -560,10 +563,11 @@ PinSaver/
 │   │                         # картинки со сторонних сайтов (add_web_image)
 │   ├── images.py             # форматы: определение по байтам и HEIC → JPEG
 │   ├── pinterest.py          # резолвер: ссылка → file_id и ссылка на картинку
-│   ├── buildinfo.py          # версия и коммит (источник версии проекта)
+│   ├── buildinfo.py          # версия и коммит (версия — релизный тег)
 │   ├── parser.py             # разбор HTML-экспорта Pinterest
 │   ├── importer.py           # импорт разобранных пинов в базу
 │   ├── migrate_duplicates.py # схлопывание дубликатов по file_id
+│   ├── migrate_data_dir.py   # перенос архива из корня в data/
 │   ├── convert_heic.py       # HEIC в originals/ → JPEG, с правкой базы
 │   ├── repair_images.py      # докачать картинки, пропавшие из originals/
 │   ├── updateDelete.py       # проверка удалённых пинов через Playwright
@@ -575,7 +579,7 @@ PinSaver/
 │                             # страница обслуживания (admin.html, admin.js, admin.css),
 │                             # manifest.webmanifest, icons/
 ├── Dockerfile                # образ: только рантайм, архив монтируется
-├── docker-compose.yml        # запуск, порты, монтирование /data
+├── docker-compose.yml        # запуск, порты, монтирование /data из ./data
 ├── deploy/
 │   ├── windows/update.ps1    # обновление с хоста с откатом
 │   └── sitehub/pinsaver.yml  # фрагмент для traefik/dynamic/vpn-sites.yml
@@ -594,10 +598,12 @@ PinSaver/
 │   ├── make_pwa_icons.py        # эмодзи шапки → PNG-иконки PWA
 │   ├── resolve_pin.py           # резолвер вручную + обновление фикстуры тестов
 │   └── bump_version.py          # версия в src/ и extension/ + проверка синхронности
-├── originals/                # оригиналы картинок (в git не попадает)
+├── data/                     # архив, в git не попадает; в контейнере это /data
+│   ├── pinterest_archive.db  # база SQLite
+│   ├── originals/            # оригиналы картинок
+│   ├── backups/              # zip-бэкапы
+│   └── perf.jsonl            # замеры загрузки (?perf=1), пока их собирают
 ├── docs/screenshot.png       # скриншот для README: заглушки, не личный архив
-├── pinterest_archive.db      # база SQLite (в git не попадает)
-├── backups/                  # zip-бэкапы (в git не попадает)
 └── .env                      # настройки сервера (создать из .env.example)
 ```
 
@@ -632,9 +638,10 @@ PinSaver/
   порт публикуется только на локальных адресах и никогда — в интернет.
 - `POST /api/admin/backup` — изменяющий запрос: он требует тот же заголовок `X-PinSaver-Request: 1`,
   а второй одновременный бэкап получает `409`.
-- `pinterest_archive.db`, `originals/`, `backups/`, `testPages/` и `.env` перечислены в `.gitignore` —
-  в репозиторий попадает только код.
-- Перед рискованными операциями делай `python src/backup.py`.
+- Каталог `data/` (`pinterest_archive.db`, `originals/`, `backups/`, `perf.jsonl`), `testPages/` и `.env`
+  перечислены в `.gitignore` — в репозиторий попадает только код.
+- Перед рискованными операциями делай `python src/backup.py`. Перенос архива в `data/` (для установок
+  до 2.20, где он лежал в корне) делает `python src/migrate_data_dir.py` — с сайтом, остановленным.
 
 ## Лицензия
 
