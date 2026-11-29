@@ -1,6 +1,7 @@
 """
 FastAPI server for Pinterest archive viewer.
 """
+import json
 import os
 import re
 import sqlite3
@@ -29,7 +30,7 @@ import backup
 import images
 from archive import AddPinError, add_pin_from_url, add_web_image, add_web_image_bytes
 from buildinfo import build_info
-from models import get_db_path, get_originals_path, init_db
+from models import get_base_path, get_db_path, get_originals_path, init_db
 from pinterest import PinLookupError, extract_pin_id, resolve_pin
 
 load_dotenv(Path(__file__).parent.parent / ".env")
@@ -174,6 +175,23 @@ async def cors_middleware(request: Request, call_next):
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     
     return response
+
+
+@app.middleware("http")
+async def server_timing_middleware(request: Request, call_next):
+    """
+    Say how long the app itself spent on the request: `Server-Timing: app;dur=12.3`.
+
+    The browser keeps that number next to its own timings (DevTools → Network → Timing) and
+    hands it back to the page, so the two sides of one request never have to be matched by
+    clock. For a file response it covers building the response only, not sending the bytes:
+    the download side is what the browser measures anyway.
+    """
+    started = time.perf_counter()
+    response = await call_next(request)
+    response.headers["Server-Timing"] = f"app;dur={(time.perf_counter() - started) * 1000:.1f}"
+    return response
+
 
 class AddPinRequest(BaseModel):
     """Request model for adding a new pin."""
@@ -694,6 +712,37 @@ def version():
     Shown as a badge in the site header and on the extension options page.
     """
     return build_info()
+
+
+#: Page-load measurements posted by the site opened with `?perf=1`: one JSON line per page
+#: view. Rotated in place once it grows past the limit, so a forgotten measurement cannot
+#: fill the archive directory.
+PERF_LOG_NAME = "perf.jsonl"
+PERF_LOG_LIMIT = 4 * 1024 * 1024
+PERF_RECORD_LIMIT = 512 * 1024
+
+
+@app.post("/api/perf", dependencies=[Depends(require_csrf)])
+def post_perf(payload: dict = Body(...)):
+    """
+    Append one page-load measurement to `perf.jsonl` in the archive directory.
+
+    The record holds the browser's own timings for the page and for every image and API call
+    it made, each with the `Server-Timing` header that answer carried: both sides of one load
+    sit in the same line, so nothing has to be matched by clock. In the container the file
+    lands in the mounted data directory, next to the database. Only a site opened with
+    `?perf=1` sends anything; `tools/perf_report.py` reads the file.
+    """
+    line = json.dumps({"at": int(time.time()), "page": payload}, ensure_ascii=False) + "\n"
+    if len(line) > PERF_RECORD_LIMIT:
+        raise HTTPException(status_code=413, detail="measurement too large")
+
+    path = get_base_path() / PERF_LOG_NAME
+    if path.exists() and path.stat().st_size > PERF_LOG_LIMIT:
+        path.replace(path.with_name(PERF_LOG_NAME + ".old"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(line)
+    return {"status": "ok"}
 
 
 #: Copy for every outcome the share page can show. The keys are the `status` and `error`

@@ -4,5 +4,7 @@ __pycache__/
 .env
 testPages/
 backups/
+perf.jsonl
+perf.jsonl.old
 .openchamber/
 .sdd/

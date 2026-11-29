@@ -960,3 +960,68 @@ const saveLinkForm = document.getElementById('saveLinkForm');
 if (saveLinkForm) {
     saveLinkForm.addEventListener('submit', saveLinkByUrl);
 }
+
+// ---- load profiling ---------------------------------------------------------
+// Open the site with ?perf=1 to record one line per page view into perf.jsonl: the
+// browser's own queue/ttfb/download split for the page, every image and every API call,
+// each with the Server-Timing header the answer carried. tools/perf_report.py reads it.
+function perfSnapshot() {
+    const ms = (value) => Math.round(value * 10) / 10;
+    const navigation = performance.getEntriesByType('navigation')[0];
+
+    const resources = performance.getEntriesByType('resource').map((entry) => {
+        const url = new URL(entry.name);
+        const kind = url.pathname === '/api/perf' ? null  // the measurement must not measure itself
+            : url.pathname.startsWith('/images/') ? 'img'
+            : url.pathname.startsWith('/api/') ? 'api'
+            : url.pathname.startsWith('/static/') ? 'static' : null;
+        if (!kind) return null;
+        return {
+            kind,
+            url: url.pathname + url.search,
+            wait: ms(entry.requestStart - entry.startTime),
+            ttfb: ms(entry.responseStart - entry.requestStart),
+            rx: ms(entry.responseEnd - entry.responseStart),
+            bytes: entry.transferSize,
+            srv: (entry.serverTiming || []).map((timing) => ms(timing.duration))
+        };
+    }).filter(Boolean);
+
+    return {
+        nav: navigation ? {
+            ttfb: ms(navigation.responseStart),
+            dom: ms(navigation.domContentLoadedEventEnd),
+            load: ms(navigation.loadEventEnd),
+            bytes: navigation.transferSize
+        } : null,
+        view: `${window.innerWidth}x${window.innerHeight}`,
+        dpr: window.devicePixelRatio,
+        pins: allPins.length,
+        resources
+    };
+}
+
+// Sent once after the first screen and again on the way out, only when more resources have
+// been fetched since: scrolling a long gallery would otherwise go unrecorded.
+let perfSentSize = 0;
+function sendPerfSnapshot() {
+    const snapshot = perfSnapshot();
+    if (perfSentSize === snapshot.resources.length) return;
+    perfSentSize = snapshot.resources.length;
+    console.log('[perf]', snapshot);
+    // keepalive: the second send happens while the page is going away
+    fetch('/api/perf', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', 'X-PinSaver-Request': '1' },
+        body: JSON.stringify(snapshot)
+    }).catch(() => {});
+}
+
+if (new URLSearchParams(window.location.search).get('perf') === '1') {
+    window.addEventListener('load', () => setTimeout(sendPerfSnapshot, 3000));
+    window.addEventListener('pagehide', sendPerfSnapshot);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') sendPerfSnapshot();
+    });
+}
