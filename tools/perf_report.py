@@ -26,9 +26,9 @@ LOG_NAME = "perf.jsonl"
 
 
 def log_path() -> Path:
-    """The file the server writes: PINSAVER_DATA_DIR wins, as in src/models.py."""
+    """The file the server writes: PINSAVER_DATA_DIR wins, else the archive directory `data/`."""
     base = os.getenv("PINSAVER_DATA_DIR")
-    return Path(base) / LOG_NAME if base else ROOT / LOG_NAME
+    return Path(base) / LOG_NAME if base else ROOT / "data" / LOG_NAME
 
 
 def median(values: list[float]) -> float:
