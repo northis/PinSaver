@@ -257,9 +257,17 @@ if ($versionFile -notmatch '__version__\s*=\s*"([^"]+)"') {
 }
 $version = $Matches[1]
 
-$tagged = (Invoke-Git @("tag", "--points-at", $target) | Where-Object { $_ -eq "v$version" })
-if (-not $tagged) {
-    Write-Host "warning: $short is not tagged v$version - the badge will link to a missing tag" -ForegroundColor Yellow
+# The tag is what the project versions by: the release workflow tags the default branch and
+# edits no file, so a tagged commit is deployed as its tag and the badge links to it. An
+# untagged commit (a direct push before the release ran) falls back to __version__, which is
+# then a guess at the next tag - say so instead of building a badge that links nowhere.
+$tagResult = Invoke-Native "git" (@("-C", $Repo, "describe", "--tags", "--exact-match", "--match", "v[0-9]*", $target))
+if ($tagResult.Code -eq 0) {
+    $tag = (Get-NativeText $tagResult | Select-Object -First 1).Trim()
+    $version = $tag.Substring(1)
+} else {
+    $tag = "v$version"
+    Write-Host "warning: $short is not tagged - the badge will link to $tag (from __version__)" -ForegroundColor Yellow
 }
 
 $running = Get-RunningCommit

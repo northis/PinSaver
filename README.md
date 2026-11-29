@@ -456,20 +456,24 @@ python src/migrate_duplicates.py
 
 ## Версия, хеш и релизы
 
-Единственный источник версии — `__version__` в `src/buildinfo.py`; `tools/bump_version.py` переносит
-её в `extension/manifest.json`, так что руками версию больше нигде править не нужно.
+Версия — это релизный тег. Общий workflow в `northis/.github` сам считает следующий тег, ставит его на
+основную ветку и ни одного файла в репозитории не правит, поэтому бейдж показывает тег: `PINSAVER_VERSION`
+(его передаёт `update.ps1` при сборке образа, потому что git в контейнере нет), иначе точный тег HEAD.
+`__version__` в `src/buildinfo.py` — только запасной вариант для копии кода без git; `tools/bump_version.py`
+по-прежнему пишет его вместе с `extension/manifest.json` (Chrome нужна версия в манифесте). Сборка руками
+(`docker compose up -d --build`) аргументов не передаёт и git в образе не имеет, поэтому покажет
+`__version__` — для деплоя есть `update.ps1`.
 
 ```bash
-python tools/bump_version.py 1.2.0    # поднять версию в обоих файлах
-python tools/bump_version.py --check  # проверить, что версии совпадают
+python tools/bump_version.py --check  # проверить, что __version__ и манифест совпадают
 ```
 
 - `GET /api/version` (`src/buildinfo.py`) отдаёт версию, коммит, дату коммита, признак незакоммиченных
   правок и ссылки на тег и коммит; сайт рисует из этого бейдж в шапке, расширение — бейдж в настройках;
 - хеш у сайта и у расширения ведёт на коммит, версия — на `releases/tag/vX.Y.Z`; звёздочка у хеша
   означает, что в рабочей копии есть незакоммиченные правки;
-- порядок релиза: `python tools/bump_version.py X.Y.Z` → коммит → `git tag -a vX.Y.Z -m "PinSaver X.Y.Z"`
-  → `git push --follow-tags origin master` → GitHub Release по этому тегу.
+- порядок релиза: пуш в основную ветку → CI поднимает тег и публикует GitHub Release с телом из
+  `RELEASE_NOTES.md`. Вручную ни версию, ни тег не трогаем.
 
 Иконки расширения — тоже генерируемые: мастер-файл `extension/icon.svg`, из него рисуются PNG
 (Chrome не умеет SVG-иконки):

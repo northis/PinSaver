@@ -1,10 +1,11 @@
 """
 Version and build metadata of the running PinSaver checkout.
 
-The version below is the single source of truth for the whole project: the web
-UI header and the extension options page show it together with the commit the
-running code comes from. `tools/bump_version.py` copies it into the extension
-manifest, so bump it here and nowhere else.
+The version is the release tag: the shared release workflow tags the default branch and
+edits no file, so a checkout that has the tag reports it. `__version__` below is only the
+fallback for a copy without git and without the `PINSAVER_VERSION` build argument; the web
+UI header and the extension options page show the version together with the commit the
+running code comes from.
 """
 from __future__ import annotations
 
@@ -74,6 +75,25 @@ def git(*args: str) -> str | None:
         return None
 
     return result.stdout.strip()
+
+
+def release_tag() -> str:
+    """
+    The release tag this checkout is: `v2.17.0` and the like.
+
+    The tag is what the project versions by — the shared release workflow tags the default
+    branch and edits no file — so a checkout that has the tag reports the tag.
+    `PINSAVER_VERSION` (the build argument `update.ps1` passes) wins because the image has no
+    git, and `__version__` is the last resort for a copy of the code alone.
+
+    Returns:
+        Tag with the `v` prefix.
+    """
+    pinned = os.getenv("PINSAVER_VERSION")
+    if pinned:
+        return pinned if pinned.startswith("v") else f"v{pinned}"
+
+    return git("describe", "--tags", "--exact-match", "--match", "v[0-9]*") or f"v{__version__}"
 
 
 def head_commit(git_dir: Path | None = None) -> str | None:
@@ -154,10 +174,10 @@ def build_info() -> dict:
     if commit:
         dirty = bool(git("status", "--porcelain"))
 
-    tag = f"v{__version__}"
+    tag = release_tag()
 
     return {
-        "version": __version__,
+        "version": tag.removeprefix("v"),
         "commit": commit,
         "short": commit[:SHORT_COMMIT_LEN] if commit else None,
         "commit_url": f"{repo_url}/commit/{commit}" if commit else None,

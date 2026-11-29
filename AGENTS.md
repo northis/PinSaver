@@ -48,12 +48,14 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 
 ## Versioning
 
-- The single source of truth is `__version__` in `src/buildinfo.py`. Never edit the version anywhere
-  else: `tools/bump_version.py X.Y.Z` writes it into `src/buildinfo.py` and `extension/manifest.json`
-  and `--check` fails when the two drift apart.
-- Bump the **minor** version for a release (`1.1.0` → `1.2.0`), tag that commit
-  (`git tag -a v1.2.0 -m "PinSaver 1.2.0"`) and push tags with the branch:
-  `git push --follow-tags origin master`. Run `git config push.followTags true` once per clone.
+- The version **is** the release tag: the shared workflow in `northis/.github` bumps `pyproject.toml`
+  if there is one, tags the default branch and edits no file of ours, so `buildinfo.release_tag()`
+  reports `PINSAVER_VERSION` (the build argument `update.ps1` passes, because the image has no git),
+  else the exact tag at HEAD. `__version__` in `src/buildinfo.py` is only the fallback for a copy of
+  the code without git and without that argument; `tools/bump_version.py X.Y.Z` still writes it
+  together with `extension/manifest.json` (Chrome needs a version of its own), and `--check` fails
+  when those two drift apart. The badge shows the tag, never the file.
+- Do not bump or tag by hand: CI releases on push to the default branch (see Releases below).
 - `src/buildinfo.py` resolves version, commit, commit date, dirty state and repository URLs, with
   `PINSAVER_COMMIT`, `PINSAVER_COMMIT_DATE` and `PINSAVER_REPO_URL` as environment overrides and a
   `.git`-reading fallback for checkouts without git.
