@@ -31,7 +31,11 @@ ARG PINSAVER_COMMIT=""
 ARG PINSAVER_COMMIT_DATE=""
 ARG PINSAVER_VERSION=""
 ARG PINSAVER_CREATED=""
-ENV PINSAVER_COMMIT=${PINSAVER_COMMIT} PINSAVER_COMMIT_DATE=${PINSAVER_COMMIT_DATE}
+# Every value src/buildinfo.py can read must reach it as ENV: an ARG alone lives only in the
+# build steps, and the image has no git to fall back on (the badge would show __version__).
+ENV PINSAVER_COMMIT=${PINSAVER_COMMIT} \
+    PINSAVER_COMMIT_DATE=${PINSAVER_COMMIT_DATE} \
+    PINSAVER_VERSION=${PINSAVER_VERSION}
 LABEL org.opencontainers.image.source="https://github.com/northis/PinSaver" \
       org.opencontainers.image.revision="${PINSAVER_COMMIT}" \
       org.opencontainers.image.version="${PINSAVER_VERSION}" \
