@@ -974,7 +974,13 @@ async function uploadImageFile(event) {
     try {
         const response = await fetch('/api/pins/web/upload', {
             method: 'POST',
-            headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-PinSaver-Request': '1' },
+            headers: {
+                'Content-Type': file.type || 'application/octet-stream',
+                'X-PinSaver-Request': '1',
+                // The server records where the image came from and refuses a save without any link:
+                // the file name stands in for it
+                'X-PinSaver-Page-Url': encodeURIComponent(`upload:${file.name}`)
+            },
             body: file
         });
         const data = await response.json().catch(() => ({}));
