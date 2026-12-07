@@ -130,6 +130,26 @@ header h1 {
     cursor: default;
 }
 
+.save-file {
+    padding: 7px 16px;
+    border-radius: 20px;
+    border: 2px solid rgba(255, 255, 255, 0.6);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.save-file:hover {
+    background: rgba(255, 255, 255, 0.15);
+}
+
+.save-file.busy {
+    opacity: 0.6;
+    cursor: default;
+}
+
 .save-link-status {
     margin-top: 6px;
     font-size: 13px;

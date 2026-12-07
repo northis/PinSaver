@@ -28,6 +28,10 @@
                     <input type="text" id="saveLinkInput" placeholder="Paste a pin link"
                            spellcheck="false" aria-label="Pin link">
                     <button type="submit" id="saveLinkButton">Save link</button>
+                    <label class="save-file" id="saveFileLabel" title="Save an image from this device">
+                        Upload
+                        <input type="file" id="saveFileInput" accept="image/*" hidden>
+                    </label>
                 </form>
                 <div class="sort-controls">
                     <button class="sort-btn active" data-sort="newest">Newest</button>

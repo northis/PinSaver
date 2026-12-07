@@ -961,6 +961,51 @@ if (saveLinkForm) {
     saveLinkForm.addEventListener('submit', saveLinkByUrl);
 }
 
+// Upload an image from this device: the bytes go straight to the server, so a link is optional
+async function uploadImageFile(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const label = document.getElementById('saveFileLabel');
+    label.classList.add('busy');
+    setSaveLinkStatus('Uploading…', false);
+
+    try {
+        const response = await fetch('/api/pins/web/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-PinSaver-Request': '1' },
+            body: file
+        });
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            const messages = {
+                not_an_image: 'That file is not an image PinSaver can store.',
+                invalid_url: 'That image could not be saved.'
+            };
+            setSaveLinkStatus(messages[data.detail] || 'Could not save this image.', true);
+            return;
+        }
+
+        if (data.status === 'exists') {
+            setSaveLinkStatus(`Already in the archive: pin ${data.pin_id}`, false);
+        } else {
+            setSaveLinkStatus(`Saved pin ${data.pin_id}`, false);
+            if (currentSort === 'newest' && !showDeleted) resetGallery();
+        }
+    } catch (error) {
+        setSaveLinkStatus('Could not reach the server.', true);
+    } finally {
+        label.classList.remove('busy');
+    }
+}
+
+const saveFileInput = document.getElementById('saveFileInput');
+if (saveFileInput) {
+    saveFileInput.addEventListener('change', uploadImageFile);
+}
+
 // ---- load profiling ---------------------------------------------------------
 // Open the site with ?perf=1 to record one line per page view into perf.jsonl: the
 // browser's own queue/ttfb/download split for the page, every image and every API call,
