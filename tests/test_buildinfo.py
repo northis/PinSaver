@@ -12,11 +12,32 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_build_argument_wins(monkeypatch) -> None:
+    """An image built from this very commit: the argument and the tag agree."""
     monkeypatch.setenv("PINSAVER_VERSION", "2.17.0")
+    monkeypatch.setattr(buildinfo, "head_commit", lambda: "a" * 40)
+    monkeypatch.setenv("PINSAVER_COMMIT", "a" * 40)
+    monkeypatch.setattr(buildinfo, "git", lambda *args: "v1.0.0")
 
     info = buildinfo.build_info()
 
     assert (info["version"], info["tag"]) == ("2.17.0", "v2.17.0")
+
+
+def test_a_stale_image_reports_the_tag_of_its_commit(monkeypatch) -> None:
+    """
+    `docker compose up` can reuse an image built from an older commit: its PINSAVER_VERSION
+    names a release the running commit does not belong to, and the badge would then link a
+    tag and a commit that are different code.
+    """
+    monkeypatch.setenv("PINSAVER_VERSION", "3.0.0")
+    monkeypatch.setenv("PINSAVER_COMMIT", "b" * 40)
+    monkeypatch.setattr(buildinfo, "head_commit", lambda: "c" * 40)
+    monkeypatch.setattr(
+        buildinfo, "git",
+        lambda *args: "v3.6.0" if args[:2] == ("describe", "--tags") else None,
+    )
+
+    assert buildinfo.release_tag() == "v3.6.0"
 
 
 def test_without_a_tag_it_falls_back_to_the_constant(monkeypatch) -> None:

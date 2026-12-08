@@ -88,19 +88,26 @@ def release_tag() -> str:
     the badge at a release the code never had.
 
     `PINSAVER_VERSION` (the build argument `update.ps1` passes) wins because the image has
-    no git, and `__version__` is the last resort for a copy of the code alone.
+    no git. When it names a release this checkout is *behind* — a `docker compose up` that
+    reused an image built from an older commit — the commit's own release is taken instead:
+    the tag and the commit on the badge must name the same code.
 
     Returns:
         Tag with the `v` prefix.
     """
+    described = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
     pinned = os.getenv("PINSAVER_VERSION")
-    if pinned:
-        return pinned if pinned.startswith("v") else f"v{pinned}"
 
-    return (
-        git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
-        or f"v{__version__}"
-    )
+    if not pinned:
+        return described or f"v{__version__}"
+
+    tag = pinned if pinned.startswith("v") else f"v{pinned}"
+    # A build argument that lags the code is an image reused by `docker compose up`: trust
+    # the commit, so the tag on the badge names the code the commit link shows
+    head = head_commit()
+    if described and head and os.getenv("PINSAVER_COMMIT") != head:
+        return described
+    return tag
 
 
 def head_commit(git_dir: Path | None = None) -> str | None:

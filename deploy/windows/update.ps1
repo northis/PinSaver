@@ -260,23 +260,23 @@ if ((Test-Path $legacyDb) -and -not (Test-Path $dataDb)) {
         "(docker compose down), run 'python src\migrate_data_dir.py', then start this update again")
 }
 
-$versionFile = (Invoke-Git @("show", "${target}:src/buildinfo.py") | Out-String)
-if ($versionFile -notmatch '__version__\s*=\s*"([^"]+)"') {
-    throw "cannot read __version__ from src/buildinfo.py at $short"
-}
-$version = $Matches[1]
-
 # The tag is what the project versions by: the release workflow tags the default branch and
-# edits no file, so a tagged commit is deployed as its tag and the badge links to it. An
-# untagged commit (a direct push before the release ran) falls back to __version__, which is
-# then a guess at the next tag - say so instead of building a badge that links nowhere.
-$tagResult = Invoke-Native "git" (@("-C", $Repo, "describe", "--tags", "--exact-match", "--match", "v[0-9]*", $target))
+# edits no file, so the nearest release tag of the target commit is what the badge shows - a
+# commit pushed after a release belongs to that release. The same rule as build_info(), so the
+# host build argument can never name a different release than the code under it. __version__ is
+# only read as the version for container labels when no release tag can be found.
+$tagResult = Invoke-Native "git" (@("-C", $Repo, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", $target))
 if ($tagResult.Code -eq 0) {
     $tag = (Get-NativeText $tagResult | Select-Object -First 1).Trim()
     $version = $tag.Substring(1)
 } else {
+    $versionFile = (Invoke-Git @("show", "${target}:src/buildinfo.py") | Out-String)
+    if ($versionFile -notmatch '__version__\s*=\s*"([^"]+)"') {
+        throw "cannot read __version__ from src/buildinfo.py at $short"
+    }
+    $version = $Matches[1]
     $tag = "v$version"
-    Write-Host "warning: $short is not tagged - the badge will link to $tag (from __version__)" -ForegroundColor Yellow
+    Write-Host "warning: $short has no release tag - using $tag from __version__" -ForegroundColor Yellow
 }
 
 $running = Get-RunningCommit
