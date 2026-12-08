@@ -6,13 +6,13 @@ httpx==0.28.1
 dotenv==0.9.9
 # Images: HEIC originals are converted to JPEG when they are saved (src/images.py), so
 # the runtime decodes images itself. Pillow is pinned here too, because it is no longer
-# only a tool for the host scripts; pillow-heif brings libheif in its own wheel.
-# Both ship compiled wheels, and the image is built on the floating python:slim tag: a pin
-# with no wheel for that Python (Pillow 12.1.0 on 3.15) turns the build into a gcc job.
-Pillow==13.0.0
+# only a tool for the host scripts; pillow-heif brings libheif in its own wheel. Both ship
+# compiled wheels for the pinned Python of the image (see the Dockerfile).
+Pillow==12.3.0
 pillow-heif==1.8.1
 # Tags and "similar pins": the ranking compares cosine of small vectors, and fastembed is
-# the embedder memsave uses — it needs neither torch nor a second service. InsightFace
-# (faces) is host-only: see requirements-tools.txt.
+# the embedder memsave uses — it needs neither torch nor a second service. 0.9.1 is the
+# first release whose Pillow range reaches 12 (0.7.4 pins Pillow < 12). InsightFace (faces)
+# is host-only: see requirements-tools.txt.
 numpy==2.3.4
-fastembed==0.7.4
+fastembed==0.9.1
