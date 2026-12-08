@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+import describe
 import images
 from models import Pin, get_originals_path, insert_pin
 
@@ -302,6 +303,10 @@ def add_pin_from_url(
             file_extension=extension,
         )
 
+    # Saved first, described later by the background worker: a slow or missing vision model
+    # must never delay or fail the save.
+    describe.enqueue(conn, file_id)
+
     return AddResult(
         status="added",
         message=f"Pin {pin_id} added to archive",
@@ -444,6 +449,9 @@ def _store_web_image(conn, content: bytes, image_url: str, page_url: str) -> Add
         source_url=page_url or image_url,
     ))
     conn.commit()
+
+    # Same queue as a Pinterest pin: one image, one description, whichever way it arrived
+    describe.enqueue(conn, file_id)
 
     return AddResult(
         status="added",

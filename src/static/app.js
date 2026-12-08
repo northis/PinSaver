@@ -63,6 +63,10 @@ let swipeStartX = 0;
 let swipeStartY = 0;
 let swipeTracking = false;
 
+// The gallery shows the whole archive on the main page and only the similar pins while a pin
+// is open: the arrows and the counter then describe that list, not the archive.
+let carouselList = () => allPins;
+
 function openCarousel(index) {
     carouselIndex = index;
     document.getElementById('carouselOverlay').classList.add('show');
@@ -79,7 +83,8 @@ function hideCarousel() {
 }
 
 function updateCarousel() {
-    const pin = allPins[carouselIndex];
+    const pins = carouselList();
+    const pin = pins[carouselIndex];
     if (!pin) return;
 
     const img = document.getElementById('carouselImage');
@@ -95,7 +100,7 @@ function updateCarousel() {
     img.src = pin.image_url;
     img.onload = () => img.classList.add('loaded');
 
-    counter.textContent = `${carouselIndex + 1} / ${totalPins}`;
+    counter.textContent = `${carouselIndex + 1} / ${pins.length}`;
     link.href = pin.source_url || pin.pinterest_url;
     link.textContent = pin.source_url ? 'Open source ↗' : 'Open on Pinterest ↗';
 
@@ -103,13 +108,13 @@ function updateCarousel() {
     nextBtn.disabled = false;
 
     // Preload next image
-    if (carouselIndex < allPins.length - 1) {
+    if (carouselIndex < pins.length - 1) {
         const nextImg = new Image();
-        nextImg.src = allPins[carouselIndex + 1].image_url;
+        nextImg.src = pins[carouselIndex + 1].image_url;
     }
 
     // Load more pins if near the end
-    if (carouselIndex >= allPins.length - 3 && hasMore && !carouselLoading) {
+    if (pins === allPins && carouselIndex >= allPins.length - 3 && hasMore && !carouselLoading) {
         loadMoreForCarousel();
     }
 }
@@ -149,10 +154,11 @@ function carouselPrev() {
 }
 
 function carouselNext() {
-    if (carouselIndex < allPins.length - 1) {
+    const pins = carouselList();
+    if (carouselIndex < pins.length - 1) {
         carouselIndex++;
         updateCarousel();
-    } else if (hasMore) {
+    } else if (pins === allPins && hasMore) {
         loadMoreForCarousel().then(() => {
             if (carouselIndex < allPins.length - 1) {
                 carouselIndex++;
@@ -179,11 +185,14 @@ function createPinCard(pin, colWidth) {
 
     const isWeb = Boolean(pin.source_url);
 
-    // The image opens the gallery; the pin itself is a separate link on the card
+    // The image opens the gallery; the footer opens the pin itself, where its similar pins are
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'pin-open';
     openBtn.title = 'View in gallery';
+    // The footer button is the card's only tab stop: the image opens the same card's
+    // lightbox with a mouse, and two stops in a row would be noise for a keyboard
+    openBtn.tabIndex = -1;
 
     const img = document.createElement('img');
     img.dataset.src = pin.image_url;
@@ -192,12 +201,19 @@ function createPinCard(pin, colWidth) {
 
     openBtn.appendChild(img);
     openBtn.onclick = () => {
-        const index = allPins.findIndex(p => p.pin_id === pin.pin_id);
+        const index = carouselList().findIndex(p => p.pin_id === pin.pin_id);
         if (index > -1) openCarousel(index);
     };
 
-    const info = document.createElement('div');
+    const info = document.createElement('button');
+    info.type = 'button';
     info.className = 'pin-info';
+    info.title = 'Open the pin and its similar images';
+    info.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openPin(pin.pin_id);
+    };
 
     const idLine = document.createElement('div');
     idLine.className = isWeb ? 'pin-id pin-source' : 'pin-id';
@@ -499,6 +515,9 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         hideDeleteModal();
         hideCarousel();
+        // Escape also leaves the pin page, like closing it in the browser without going
+        // back: the gallery is still underneath, so nothing has to be fetched again
+        if (openPinId) closePin();
     }
 });
 
@@ -1010,6 +1029,253 @@ async function uploadImageFile(event) {
 const saveFileInput = document.getElementById('saveFileInput');
 if (saveFileInput) {
     saveFileInput.addEventListener('change', uploadImageFile);
+}
+
+// ---- pin page ----------------------------------------------------------------
+// `/?pin=<pin_id>` opens one pin: the picture on the left, its similar images to the right
+// and below. The address changes with history.pushState, so Back returns to the gallery and
+// a reload of a pin link opens the same pin.
+const pinPage = document.getElementById('pinPage');
+const pinMain = document.getElementById('pinMain');
+const pinTags = document.getElementById('pinTags');
+const similarGrid = document.getElementById('similarGrid');
+const similarTitle = document.getElementById('similarTitle');
+
+let openPinId = null;
+//: What the gallery looked like when the pin page opened: restored on Back.
+let galleryScrollY = 0;
+
+function pinUrl(pinId) {
+    const url = new URL(window.location.href);
+    if (pinId) {
+        url.searchParams.set('pin', pinId);
+    } else {
+        url.searchParams.delete('pin');
+    }
+    return url.pathname + url.search + url.hash;
+}
+
+// An image saved from another site shows its host instead of a numbered Pinterest pin id
+function openPin(pinId, replace) {
+    if (openPinId === pinId) return;
+    if (!openPinId) galleryScrollY = window.scrollY;
+
+    const url = pinUrl(pinId);
+    if (replace) {
+        history.replaceState({ pin: pinId }, '', url);
+    } else {
+        history.pushState({ pin: pinId }, '', url);
+    }
+    closePin();
+    renderPinPage(pinId);
+}
+
+function closePin() {
+    if (openPinId === null) return;
+    openPinId = null;
+    carouselList = () => allPins;
+    pinPage.hidden = true;
+    document.body.classList.remove('pin-open');
+}
+
+function showGallery() {
+    // Leaving the pin from the page itself goes Back rather than forward: the gallery entry
+    // is already behind it, and Escape must not pile up entries
+    closePin();
+    if (history.state && history.state.pin) {
+        history.back();
+        return;
+    }
+    window.scrollTo(0, galleryScrollY);
+}
+
+// The tags of a pin as chips: whatever the tagger recognized, nothing when it has not run
+function renderPinTags(tags) {
+    pinTags.innerHTML = '';
+    const chips = document.createElement('div');
+    chips.className = 'pin-chips';
+    pinTags.appendChild(chips);
+
+    if (!tags) {
+        pinTags.classList.add('pending');
+        chips.textContent = 'Not described yet';
+        return;
+    }
+    pinTags.classList.remove('pending');
+
+    const values = [
+        tags.scene,
+        tags.media_kind,
+        tags.people_count ? `${tags.people_count} ${tags.people_count === 1 ? 'person' : 'people'}` : '',
+        tags.pose !== 'none' ? tags.pose : '',
+        tags.outfit_top,
+        tags.outfit_bottom,
+        tags.shoes !== 'none' ? tags.shoes : '',
+        tags.outfit_layers ? `${tags.outfit_layers} layers` : '',
+        ...(tags.tags || [])
+    ].filter(Boolean);
+
+    for (const text of values) {
+        const chip = document.createElement('span');
+        chip.className = 'pin-tag';
+        chip.textContent = text;
+        chips.appendChild(chip);
+    }
+}
+
+function renderSimilarCard(item) {
+    const card = document.createElement('div');
+    card.className = 'pin-card';
+    card.dataset.pinId = item.pin_id;
+    card.dataset.fileId = item.file_id;
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'pin-open';
+    openBtn.title = 'View in gallery';
+    openBtn.tabIndex = -1;
+
+    const img = document.createElement('img');
+    img.src = item.image_url;
+    img.alt = `Similar pin ${item.pin_id}`;
+    img.loading = 'lazy';
+    openBtn.appendChild(img);
+    openBtn.onclick = () => {
+        const list = currentSimilar();
+        const index = list.findIndex(p => p.pin_id === item.pin_id);
+        if (index > -1) openCarousel(index);
+    };
+
+    const info = document.createElement('button');
+    info.type = 'button';
+    info.className = 'pin-info';
+    info.title = 'Open this pin and its similar images';
+    info.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPin(item.pin_id);
+    };
+    const idLine = document.createElement('div');
+    idLine.className = item.source_url ? 'pin-id pin-source' : 'pin-id';
+    idLine.textContent = item.source_url ? `🌐 ${sourceHost(item)}` : item.pin_id;
+
+    const dateLine = document.createElement('div');
+    dateLine.className = 'pin-date';
+    dateLine.textContent = item.person_match ? '👤 Same person' : formatDate(item.source_date);
+
+    info.appendChild(idLine);
+    info.appendChild(dateLine);
+
+    card.appendChild(openBtn);
+    card.appendChild(info);
+    return card;
+}
+
+let pinPageToken = 0;
+let lastSimilar = [];
+
+function currentSimilar() {
+    return lastSimilar;
+}
+
+async function renderPinPage(pinId) {
+    const token = ++pinPageToken;
+    openPinId = pinId;
+
+    pinPage.hidden = false;
+    document.body.classList.add('pin-open');
+    pinMain.innerHTML = '';
+    pinTags.textContent = '';
+    pinTags.classList.remove('pending');
+    renderPinTags(undefined);
+    similarGrid.innerHTML = '';
+    similarTitle.textContent = 'Similar';
+    lastSimilar = [];
+    carouselList = () => lastSimilar;
+    window.scrollTo(0, 0);
+
+    let data;
+    try {
+        const response = await fetch(`/api/pins/${encodeURIComponent(pinId)}`);
+        if (!response.ok) throw new Error(`pin ${response.status}`);
+        data = await response.json();
+    } catch (error) {
+        if (token !== pinPageToken) return;
+        pinTags.classList.add('pending');
+        pinTags.innerHTML = '';
+        pinTags.textContent = 'This pin is not in the archive (anymore).';
+        return;
+    }
+    if (token !== pinPageToken) return;
+
+    const pin = data.pin;
+
+    const image = document.createElement('img');
+    image.className = 'pin-main-image';
+    image.src = pin.image_url;
+    image.alt = pin.source_url ? `Image from ${sourceHost(pin)}` : `Pin ${pin.pin_id}`;
+    // The big picture keeps the lightbox habit: clicking it shows it full window
+    image.onclick = () => {
+        carouselList = () => [pin];
+        openCarousel(0);
+    };
+
+    const meta = document.createElement('div');
+    meta.className = 'pin-main-meta';
+
+    const sourceLink = document.createElement('a');
+    sourceLink.className = 'pin-main-source';
+    sourceLink.href = pin.source_url || pin.pinterest_url;
+    sourceLink.target = '_blank';
+    sourceLink.rel = 'noopener noreferrer';
+    sourceLink.textContent = pin.source_url ? `🌐 ${sourceHost(pin)}` : `Open on Pinterest ↗`;
+    meta.appendChild(sourceLink);
+
+    const dateLine = document.createElement('div');
+    dateLine.className = 'pin-date';
+    dateLine.textContent = formatDate(pin.source_date);
+    meta.appendChild(dateLine);
+
+    document.getElementById('pinBack').onclick = showGallery;
+    document.getElementById('pinBack').hidden = false;
+
+    pinMain.appendChild(image);
+    pinMain.appendChild(meta);
+    renderPinTags(data.tags);
+
+    let items = [];
+    try {
+        const response = await fetch(`/api/pins/${encodeURIComponent(pinId)}/similar?limit=24`);
+        if (response.ok) items = (await response.json()).similar;
+    } catch (error) {
+        items = [];
+    }
+    if (token !== pinPageToken) return;
+
+    lastSimilar = items;
+    similarTitle.textContent = items.length ? 'Similar' : 'Nothing similar yet';
+    similarGrid.innerHTML = '';
+    for (const item of items) {
+        similarGrid.appendChild(renderSimilarCard(item));
+    }
+}
+
+// Keep the page in step with Back/Forward: the address decides what is on screen
+function syncPinFromUrl() {
+    const pinId = new URLSearchParams(window.location.search).get('pin');
+    if (pinId && pinId !== openPinId) {
+        renderPinPage(pinId);
+    } else if (!pinId) {
+        closePin();
+        window.scrollTo(0, galleryScrollY);
+    }
+}
+
+window.addEventListener('popstate', syncPinFromUrl);
+
+// A pin link opens the pin page straight away, before the gallery has finished loading
+if (new URLSearchParams(window.location.search).get('pin')) {
+    renderPinPage(new URLSearchParams(window.location.search).get('pin'));
 }
 
 // ---- load profiling ---------------------------------------------------------

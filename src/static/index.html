@@ -55,6 +55,20 @@
         </div>
     </div>
 
+    <!-- Pin page: /?pin=<pin_id>. The picture on the left, its similar pins to the right
+         and below (the grid wraps under the picture on a narrow screen); filled in by app.js -->
+    <div class="pin-page" id="pinPage" hidden>
+        <div class="pin-layout">
+            <div class="pin-main" id="pinMain"></div>
+            <div class="pin-side">
+                <button class="pin-back" id="pinBack" type="button">← Back to the gallery</button>
+                <div class="pin-tags" id="pinTags"></div>
+            </div>
+            <h2 class="pin-similar-title" id="similarTitle">Similar</h2>
+            <div class="similar-grid" id="similarGrid"></div>
+        </div>
+    </div>
+
     <!-- Carousel modal -->
     <div class="carousel-overlay" id="carouselOverlay">
         <div class="carousel-container">

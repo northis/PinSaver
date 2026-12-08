@@ -239,11 +239,18 @@ header h1 {
     background: #e0e0e0;
 }
 
-.pin-info {
+.pin-card .pin-info {
+    display: block;
+    width: 100%;
     padding: 8px 12px;
+    border: none;
+    border-top: 1px solid #f0f0f0;
+    background: none;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
     font-size: 12px;
     color: #666;
-    border-top: 1px solid #f0f0f0;
 }
 
 .pin-info .pin-id {
@@ -317,6 +324,134 @@ header h1 {
 
 .pin-card .delete-btn:hover {
     background: #e60023;
+}
+
+/* Pin page: /?pin=<pin_id> — the pin on the left, what is similar to it to the right and
+   below. The grid is one wrapping layout, so a narrow screen simply puts the picture on top
+   and the similar cards under it. */
+body.pin-open .container {
+    display: none;
+}
+
+.pin-page {
+    padding: 16px;
+    max-width: 2400px;
+    margin: 0 auto;
+}
+
+.pin-layout {
+    display: grid;
+    grid-template-columns: minmax(280px, 420px) 1fr;
+    gap: 16px;
+    align-items: start;
+}
+
+.pin-main {
+    position: sticky;
+    top: 16px;
+    background: white;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+}
+
+.pin-main-image {
+    display: block;
+    width: 100%;
+    cursor: zoom-in;
+    background: #e0e0e0;
+}
+
+.pin-main-meta {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #666;
+}
+
+.pin-main-source {
+    color: #333;
+    font-weight: 500;
+    text-decoration: none;
+}
+
+.pin-main-source:hover {
+    color: #e60023;
+}
+
+.pin-side {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
+}
+
+.pin-back {
+    padding: 6px 14px;
+    border-radius: 20px;
+    border: 2px solid #e0e0e0;
+    background: white;
+    color: #333;
+    font-size: 13px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+.pin-back:hover {
+    border-color: #e60023;
+    color: #e60023;
+}
+
+.pin-tags.pending {
+    color: #999;
+    font-size: 12px;
+}
+
+.pin-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pin-tag {
+    padding: 2px 10px;
+    border-radius: 12px;
+    background: #eef1f5;
+    color: #4a5568;
+    font-size: 12px;
+    line-height: 1.7;
+}
+
+.pin-similar-title {
+    grid-column: 1 / -1;
+    margin: 8px 0 -4px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #333;
+}
+
+/* The similar pins keep the card looks of the gallery; only the placement differs */
+.similar-grid {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+    gap: 16px;
+    align-items: start;
+}
+
+.similar-grid .pin-card {
+    position: relative;
+    width: auto;
+}
+
+@media (max-width: 720px) {
+    .pin-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .pin-main {
+        position: static;
+    }
 }
 
 /* Modal styles */

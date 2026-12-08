@@ -27,7 +27,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import backup
+import describe
 import images
+import similar
 from archive import AddPinError, add_pin_from_url, add_web_image, add_web_image_bytes
 from buildinfo import build_info
 from models import get_base_path, get_db_path, get_originals_path, init_db
@@ -69,6 +71,9 @@ def is_pinterest_origin(origin: str) -> bool:
 
 CSRF_HEADER = "X-PinSaver-Request"
 DEFAULT_PORTS = (":80", ":443")
+
+#: Seconds the background tagger waits before looking at the queue again when it is empty.
+TAG_WORKER_IDLE_SECONDS = 5.0
 
 
 def _strip_default_port(host: str) -> str:
@@ -309,6 +314,85 @@ def get_pins_for_sync():
         "pin_ids": pin_ids,
         "total": len(pin_ids)
     }
+
+
+@app.get("/api/pins/{pin_id}")
+def get_pin(pin_id: str):
+    """
+    One pin with the tags it was described with.
+
+    This is what the pin page shows on the left: the picture, its source, and the categories
+    the background tagger filled in (`tags` is null until they arrive).
+
+    Args:
+        pin_id: the Pinterest pin id, or `web-<hash>` for an image saved from another site.
+
+    Returns:
+        The pin, its image URL and its tags.
+        Raises:
+        HTTPException: 404 when there is no such pin.
+    """
+    conn = get_db_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, pin_id, file_id, file_extension, pinterest_url, original_url,
+                   source_date, rating, is_deleted, source_url
+            FROM pins WHERE pin_id = ?
+            """,
+            (pin_id,),
+        ).fetchone()
+
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Pin {pin_id} not found")
+
+        return {
+            "pin": {
+                "id": row["id"],
+                "pin_id": row["pin_id"],
+                "file_id": row["file_id"],
+                "file_extension": row["file_extension"],
+                "pinterest_url": row["pinterest_url"],
+                "original_url": row["original_url"],
+                "source_date": row["source_date"],
+                "rating": row["rating"] or 0,
+                "is_deleted": bool(row["is_deleted"]),
+                "source_url": row["source_url"],
+                "image_url": f"/images/{row['file_id']}.{row['file_extension']}",
+            },
+            "tags": similar.tags_for(conn, row["file_id"]),
+        }
+    finally:
+        conn.close()
+
+
+@app.get("/api/pins/{pin_id}/similar")
+def get_similar_pins(pin_id: str, limit: int = Query(24, ge=1, le=100)):
+    """
+    The pins closest to this one: the same people first, then the same categories.
+
+    The ranking is computed per request and never stored (`similar.py`).
+
+    Args:
+        pin_id: the pin to find neighbours for.
+        limit: how many to return (max 100).
+
+    Returns:
+        Dictionary with the `similar` array, each entry carrying its own pin fields, its
+        image URL, a `score`, and whether a person matched.
+
+    Raises:
+        HTTPException: 404 when there is no such pin.
+    """
+    conn = get_db_connection()
+    try:
+        file_id = similar.file_id_for(conn, pin_id)
+        if file_id is None:
+            raise HTTPException(status_code=404, detail=f"Pin {pin_id} not found")
+
+        return {"pin_id": pin_id, "similar": similar.similar(conn, file_id, limit)}
+    finally:
+        conn.close()
 
 
 @app.post("/api/pins")
@@ -991,6 +1075,40 @@ def admin_run_backup(_: None = Depends(require_csrf)):
     return {"status": "skipped" if result["skipped"] else "created", "backup": result}
 
 
+def start_tag_worker() -> None:
+    """
+    Start the background tagger next to the server, unless `PINSAVER_JOBS=0`.
+
+    One daemon thread: the queue lives in SQLite, so it survives a restart and the tests
+    drive it directly without a thread touching their temporary database.
+    """
+    if os.getenv("PINSAVER_JOBS", "1") == "0":
+        return
+
+    threading.Thread(target=_tag_worker_loop, name="tag-worker", daemon=True).start()
+
+
+def _tag_worker_loop() -> None:
+    """
+    Describe queued images until the process stops.
+
+    A locked or missing database must not kill the worker, so every failure only means the
+    next poll finds nothing; a file that keeps failing is given up by `describe.run_one`.
+    """
+    while True:
+        try:
+            conn = describe.open_connection()
+            try:
+                worked = describe.run_queue(conn, limit=10)
+            finally:
+                conn.close()
+        except Exception:
+            worked = 0
+
+        if not worked:
+            time.sleep(TAG_WORKER_IDLE_SECONDS)
+
+
 def _bind(host: str, port: int):
     """Bind a listening socket ourselves, so one uvicorn server can serve both ports."""
     import socket
@@ -1014,6 +1132,9 @@ def run_servers() -> None:
     # The database of a working copy predates this release: the migration (the new
     # `source_url` column) has to run before the first request reads a pin.
     init_db()
+
+    # Tags and faces are filled in the background, so saving a pin never waits for a model
+    start_tag_worker()
 
     sockets = [_bind(HOST, PORT)]
     if ADMIN_PORT and ADMIN_PORT != PORT:

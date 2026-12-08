@@ -8,7 +8,7 @@ marks already-archived pins in favorites and pushes the archive back to Pinteres
 
 | Path | What is there |
 | --- | --- |
-| `src/` | FastAPI server and hand-run scripts (`server.py`, `models.py`, `archive.py`, `images.py`, `pinterest.py`, `importer.py`, `updateDelete.py`, `backup.py`, `convert_heic.py`, `buildinfo.py`) |
+| `src/` | FastAPI server and hand-run scripts (`server.py`, `models.py`, `archive.py`, `images.py`, `pinterest.py`, `importer.py`, `updateDelete.py`, `backup.py`, `convert_heic.py`, `buildinfo.py`, plus the tag pipeline `vision.py`, `embedder.py`, `faces.py`, `describe.py`, `similar.py`) |
 | `src/static/` | web UI served as-is, no build step (HTML/CSS/JS, PWA manifest, icons, service worker, maintenance page `admin.*`) |
 | `extension/` | Chrome MV3 extension (content script, service worker, options page, icons) |
 | `tools/` | scripts run by hand whose output is committed (`make_extension_icons.py`, `make_pwa_icons.py`, `bump_version.py`) |
@@ -32,6 +32,7 @@ python src/migrate_duplicates.py                # merge duplicates by file_id
 python src/migrate_data_dir.py                  # move the archive from the repo root into data/
 python src/convert_heic.py                      # convert stored HEIC originals to JPEG
 python src/repair_images.py                     # re-download originals missing from originals/
+python src/describe.py                          # queue every image that has no tags yet (--status, --run, --retry)
 python tools/bump_version.py X.Y.Z              # bump the version everywhere
 python tools/bump_version.py --check            # verify every copy of the version matches
 python tools/make_extension_icons.py            # regenerate extension PNGs from extension/icon.svg
@@ -105,6 +106,19 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 - `src/pinterest.py` resolves a link anonymously (no cookies). Its parser is a pure function and
   `tests/fixtures/pin_page.html` drives it: refresh the fixture with
   `python tools/resolve_pin.py <pin link> --save-fixture` when Pinterest changes its markup.
+- Tags, faces and "similar pins" live in **their own tables** (`pin_tags`, `face`, `face_person`,
+  `jobs`), never in `pins`: `init_db` creates them with `IF NOT EXISTS`, so an older server keeps
+  reading `pins` while they fill. `pin_tags` is keyed by `file_id`, not by a pin, so two pins with
+  the same image are described once.
+- Saving a pin only **queues** the description (`describe.enqueue`): the background thread in
+  `server.py` calls `describe.run_queue`, the same code `src/describe.py --run` calls. `PINSAVER_JOBS=0`
+  disables the thread (the tests do that). A pin must never fail or wait because the vision model is
+  slow, missing or the key is empty.
+- A value the vision model invents never reaches the archive: `vision.normalize` keeps only the
+  allowed values and turns everything else into `''`/`0`.
+- The tag pipeline is optional all the way down: no key → no tags; no `fastembed` → no embeddings;
+  no `PINSAVER_FACES=1` or no InsightFace → no faces. Each step degrades to the next-best ranking,
+  and none of them may break a save.
 
 ## Conventions
 

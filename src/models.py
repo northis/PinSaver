@@ -106,6 +106,60 @@ def init_db(db_path: Optional[Path] = None) -> None:
     
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_pin_id ON pins(pin_id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_file_id ON pins(file_id)")
+
+    # What the tags and similarity features need, next to `pins` and never in it: an older
+    # server keeps reading `pins` and answering as before while these tables fill up.
+    # `pin_tags` is keyed by file_id, so two pins sharing one image are described once.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pin_tags (
+            file_id TEXT PRIMARY KEY,
+            media_kind TEXT NOT NULL DEFAULT '',
+            people_count INTEGER NOT NULL DEFAULT 0,
+            pose TEXT NOT NULL DEFAULT '',
+            outfit_top TEXT NOT NULL DEFAULT '',
+            outfit_bottom TEXT NOT NULL DEFAULT '',
+            shoes TEXT NOT NULL DEFAULT '',
+            outfit_layers INTEGER NOT NULL DEFAULT 0,
+            scene TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]',
+            embedding BLOB,
+            described_at INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+
+    # One row per detected face. The vector is a normalized float32 array as bytes: a few
+    # thousand of them fit in memory and a cosine comparison is a dot product.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS face (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_id TEXT NOT NULL,
+            box TEXT NOT NULL DEFAULT '',
+            vector BLOB NOT NULL
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_face_file_id ON face(file_id)")
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS face_person (
+            face_id INTEGER PRIMARY KEY,
+            person_id INTEGER NOT NULL
+        )
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_face_person ON face_person(person_id)")
+
+    # Background work: the same queue serves the batch over the whole archive and the single
+    # pin that was just saved, so there is one code path for both.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            run_after INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT NOT NULL DEFAULT ''
+        )
+    """)
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_kind_file ON jobs(kind, file_id)")
     
     # Migration: add rating column if it doesn't exist
     cursor.execute("PRAGMA table_info(pins)")
