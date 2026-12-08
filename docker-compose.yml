@@ -25,6 +25,12 @@ services:
       # archive (database + images) without a password of its own. Never move it to a public
       # address: 127.0.0.1 is this machine, PINSAVER_ADMIN_BIND_ADDR may be the VPN address.
       - "${PINSAVER_ADMIN_BIND_ADDR:-127.0.0.1}:${PINSAVER_ADMIN_PORT:-8001}:8001"
+    # The whole .env reaches the container: docker compose only passes what `environment:`
+    # lists, and the vision key, model and face switch are settings a machine may or may not
+    # have. A missing .env is not an error - the site then runs without tags.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # listen on all interfaces so the published ports work
       HOST: 0.0.0.0
