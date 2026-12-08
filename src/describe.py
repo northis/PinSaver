@@ -208,6 +208,29 @@ def status(conn: sqlite3.Connection) -> dict:
     }
 
 
+import argparse
+import sys
+
+import faces
+import vision
+from models import REPO_ROOT
+
+
+def load_env() -> None:
+    """
+    Read `.env` for a script started outside the server.
+
+    `server.py` calls `load_dotenv` itself; a one-off run on a host whose variables are only
+    in the file would otherwise report them as missing. Variables that already exist win, so
+    a `docker compose exec` and a shell that exported them are unaffected.
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(REPO_ROOT / ".env")
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     `python src/describe.py` — the batch over the whole archive.
@@ -216,10 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     them off, so the two cases share one code path. `--run` does that work here, for a host
     whose server is not running.
     """
-    import argparse
-
-    import faces
-    import vision
+    load_env()
 
     parser = argparse.ArgumentParser(description="Tag the archive's images")
     parser.add_argument("--run", action="store_true", help="work the queue here, not on the server")
