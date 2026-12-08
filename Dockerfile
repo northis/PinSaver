@@ -1,6 +1,6 @@
 # PinSaver in a container: the site on 0.0.0.0:8000.
 # The archive (database, originals, backups) is not baked in - docker-compose.yml mounts it.
-FROM python:slim
+FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -17,6 +17,8 @@ WORKDIR /app
 # src/requirements-tools.txt and belong to the host scripts, never to the image.
 # Pillow and pillow-heif are runtime now: HEIC originals are converted to JPEG
 # (src/images.py), and pillow-heif carries libheif in its own manylinux wheel.
+# numpy and fastembed have no wheel for the Python that the floating tag moved to, so the
+# base image is pinned by version and not by `slim` alone (see AGENTS.md).
 COPY src/requirements.txt ./
 RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt

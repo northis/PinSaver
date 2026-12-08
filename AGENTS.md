@@ -124,6 +124,10 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 
 - Python 3.10+; modules in `src/` are not a package and import each other by bare name
   (`from models import ...`), so scripts are started as `python src/<script>.py`.
+- The image is pinned to `python:3.12-slim` on purpose: numpy and fastembed ship manylinux
+  wheels for 3.12, and the floating `python:slim` tag runs ahead of them (3.15 tried to build
+  numpy from source with no compiler). Bump the pin only when every wheel exists for the new
+  version.
 - Frontend is vanilla JS/CSS/HTML with no bundler and no npm; `src/static/` is served as-is and CSS/JS
   URLs are cache-busted with `?v=<version>` by the `/` route in `server.py`.
 - New API routes go into `src/server.py` with a docstring, and the README API table gets a row.
