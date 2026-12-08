@@ -26,6 +26,25 @@ def test_without_a_tag_it_falls_back_to_the_constant(monkeypatch) -> None:
     assert buildinfo.release_tag() == f"v{buildinfo.__version__}"
 
 
+def test_a_commit_after_a_release_reports_that_release(monkeypatch) -> None:
+    """
+    The nearest tag, not the stale `__version__`: every push between two releases belongs to
+    the release before it, and the badge must link to a release the code actually descends from.
+    """
+    monkeypatch.delenv("PINSAVER_VERSION", raising=False)
+    calls: list[tuple[str, ...]] = []
+
+    def fake_git(*args: str) -> str:
+        calls.append(args)
+        return "v3.0.0"
+
+    monkeypatch.setattr(buildinfo, "git", fake_git)
+
+    assert buildinfo.release_tag() == "v3.0.0"
+    # --abbrev=0 is what makes it the nearest ancestor tag; --exact-match would miss it
+    assert "--abbrev=0" in calls[0]
+
+
 def test_dockerfile_turns_every_build_argument_into_env() -> None:
     """An ARG that never becomes ENV is invisible to build_info() in the image, which has no git."""
     text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")

@@ -79,12 +79,16 @@ def git(*args: str) -> str | None:
 
 def release_tag() -> str:
     """
-    The release tag this checkout is: `v2.17.0` and the like.
+    The release this checkout belongs to: `v2.17.0` and the like.
 
     The tag is what the project versions by — the shared release workflow tags the default
-    branch and edits no file — so a checkout that has the tag reports the tag.
-    `PINSAVER_VERSION` (the build argument `update.ps1` passes) wins because the image has no
-    git, and `__version__` is the last resort for a copy of the code alone.
+    branch and edits no file — so a commit carrying the tag reports the tag, and a later
+    commit reports the nearest tag it descends from: after a release every push up to the
+    next one belongs to that release. Reporting the stale `__version__` instead would point
+    the badge at a release the code never had.
+
+    `PINSAVER_VERSION` (the build argument `update.ps1` passes) wins because the image has
+    no git, and `__version__` is the last resort for a copy of the code alone.
 
     Returns:
         Tag with the `v` prefix.
@@ -93,7 +97,10 @@ def release_tag() -> str:
     if pinned:
         return pinned if pinned.startswith("v") else f"v{pinned}"
 
-    return git("describe", "--tags", "--exact-match", "--match", "v[0-9]*") or f"v{__version__}"
+    return (
+        git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+        or f"v{__version__}"
+    )
 
 
 def head_commit(git_dir: Path | None = None) -> str | None:
