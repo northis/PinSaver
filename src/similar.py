@@ -116,8 +116,9 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
     The whole list, not a page: the pin page scrolls through it and asks for slices, so the
     order cannot change between two requests.
 
-    Images with no description are left out: nothing can be said about them yet. The pin
-    itself may have none — its faces still match.
+    A candidate with no description of its own still ranks: its faces may be the very person
+    on the pin, and the card says why it is there (`why`). Only an image nothing can be said
+    about - no tags and no face - is left out.
     """
     source = conn.execute("SELECT * FROM pin_tags WHERE file_id = ?", (file_id,)).fetchone()
     tags = tags_for(conn, file_id)
@@ -131,11 +132,12 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
 
     rows = conn.execute(
         """
-        SELECT t.file_id AS file_id, t.scene AS scene, t.media_kind AS media_kind,
-               t.pose AS pose, t.outfit_top AS outfit_top, t.outfit_bottom AS outfit_bottom,
+        SELECT p.file_id AS file_id,
+               t.scene AS scene, t.media_kind AS media_kind, t.pose AS pose,
+               t.outfit_top AS outfit_top, t.outfit_bottom AS outfit_bottom,
                t.shoes AS shoes, t.embedding AS embedding
-        FROM pin_tags t
-        WHERE t.file_id != ?
+        FROM pins p LEFT JOIN pin_tags t ON t.file_id = p.file_id
+        WHERE p.file_id != ?
         """,
         (file_id,),
     ).fetchall()
@@ -146,26 +148,31 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
         # signal there is, and the one that survives a redraw into another style
         same_face = face_scores.get(row["file_id"], 0.0)
         value = FACE_WEIGHT * same_face
+        why = "same person" if same_face >= faces.SAME_PERSON else ""
 
         other_vector = embedder.from_bytes(row["embedding"])
         if vector is not None and other_vector is not None and len(vector) == len(other_vector):
             value += EMBEDDING_WEIGHT * float(vector @ other_vector)
 
+        fields = 0
         if tags:
             for field in MATCH_FIELDS:
                 if tags.get(field) and tags.get(field) == row[field]:
                     value += CATEGORY_WEIGHT
+                    fields += 1
+        if fields and not why:
+            why = f"{fields} categories"
 
         if value <= 0:
             continue
-        scored.append((value, row["file_id"], same_face))
+        scored.append((value, row["file_id"], why))
 
     # Best score first; equal scores keep the id order the query returned, so two requests,
     # and two pages of one list, never reshuffle the same archive
     scored.sort(key=lambda item: item[0], reverse=True)
 
     result = []
-    for value, candidate, same_face in scored:
+    for value, candidate, why in scored:
         if not _has_image(candidate):
             continue
 
@@ -186,8 +193,9 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
             "rating": pin["rating"] or 0,
             "image_url": _image_url(conn, candidate),
             "score": round(value, 3),
-            "face_match": round(same_face, 3),
-            "person_match": same_face >= faces.SAME_PERSON,
+            "face_match": round(face_scores.get(candidate, 0.0), 3),
+            "person_match": face_scores.get(candidate, 0.0) >= faces.SAME_PERSON,
+            "why": why,
             "tags": tags_for(conn, candidate),
         })
 

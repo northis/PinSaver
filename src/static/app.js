@@ -1291,7 +1291,9 @@ function renderSimilarCard(item, index) {
 
     const dateLine = document.createElement('div');
     dateLine.className = 'pin-date';
-    dateLine.textContent = item.person_match ? '👤 Same person' : formatDate(item.source_date);
+    // Why this pin is in the list at all: its people first, then what the categories matched
+    dateLine.textContent = item.why ? `✨ ${item.why}` : formatDate(item.source_date);
+    if (item.person_match) dateLine.title = 'The faces match the pin';
 
     info.appendChild(idLine);
     info.appendChild(dateLine);
