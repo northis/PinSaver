@@ -12,10 +12,12 @@ the whole table, and re-groups everything when the integrity check at start asks
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import numpy as np
 
 import embeds
+import models
 from models import get_base_path
 
 #: Cosine above which two faces are the same person. InsightFace's own suggestion for
@@ -25,11 +27,11 @@ SAME_PERSON = 0.6
 #: What a host running `describe.py` needs on top of requirements.txt, minus insightface
 #: itself: that one builds a Cython extension for its 3D module and wants a C++ compiler, so a
 #: host installs it by hand the way the Dockerfile does (sources, extension dropped).
-#: `onnx` is here only for a host that installs the library with pip: the image copies the
-#: sources and drops the imports the detector never runs (see the Dockerfile). Everything in
-#: here goes in with `--no-deps`, so the string is the whole list; the Dockerfile reads it as
-#: one line, and a line that wraps is not readable.
-PACKAGES = "onnxruntime==1.23.2 opencv-python-headless==4.12.0.88 onnx==1.19.1 protobuf==6.31.1 ml-dtypes==0.5.4 typing-extensions==4.15.0"
+#: The image needs the first two; `onnx` and `scikit-image` are here for a host that runs the
+#: library as shipped — the image drops the imports of those two, see the Dockerfile.
+#: Everything goes in with `--no-deps`, so this string is the whole list; the Dockerfile reads
+#: it as one line, and a line that wraps is not readable.
+PACKAGES = "onnxruntime==1.23.2 opencv-python-headless==4.12.0.88 onnx==1.19.1 protobuf==6.31.1 ml-dtypes==0.5.4 typing-extensions==4.15.0 scikit-image==0.25.2"
 #: The library's version, for the sources the Dockerfile and a host copy in unbuilt.
 INSIGHTFACE = "insightface==0.7.3"
 
@@ -40,6 +42,18 @@ _app_failed = False
 def enabled() -> bool:
     """True when face detection is asked for in this process."""
     return os.getenv("PINSAVER_FACES", "") == "1"
+
+
+def models_dir() -> Path:
+    """
+    Where InsightFace keeps the downloaded models: the archive's `models/models/<name>`.
+
+    The library appends `models/<name>` to `root` itself, and it creates only the last folder,
+    so `root` is `models/models` - read once and created here, since the mount may be empty.
+    """
+    directory = get_base_path() / "models" / "models"
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
 
 
 def available() -> bool:
@@ -59,7 +73,9 @@ def _app_instance():
         return _app
 
     try:
-        from insightface.app import FaceAnalysis
+        # By name: the image empties the package `__init__`s, which re-export the model zoo,
+        # the utils and the mask renderer - code this detector never runs (see the Dockerfile)
+        from insightface.app.face_analysis import FaceAnalysis
     except ImportError:
         _app_failed = True
         return None
@@ -69,8 +85,9 @@ def _app_instance():
             name="buffalo_l",
             allowed_modules=["detection", "recognition"],
             # The models belong with the archive, beside the embedder's, and not in the image:
-            # /data is the mount, so a restart does not download them again
-            root=str(get_base_path() / "models"),
+            # /data is the mount, so a restart does not download them again. InsightFace makes
+            # the folder itself, so `root` must be the one that already exists.
+            root=str(models_dir()),
         )
         _app.prepare(ctx_id=-1, det_size=(640, 640))
     except Exception:

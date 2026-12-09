@@ -33,30 +33,48 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 COPY src/faces.py /tmp/faces.py
+COPY tools/strip_onnx_graph.py /tmp/strip_onnx_graph.py
 ARG INSIGHTFACE=0.7.3
-RUN packages=$(tr -d '\r' < /tmp/faces.py | grep -m1 '^PACKAGES = "') \
-    && printf '%s\n' "$packages" | cut -c13- | sed 's/"$//' | tr ' ' '\n' > /tmp/packages.txt \
-    && echo "face packages: [$(tr '\n' ' ' < /tmp/packages.txt)]" \
-    && ! grep -q insightface /tmp/packages.txt \
+RUN packages=$(tr -d '\r' < /tmp/faces.py | grep -m1 'PACKAGES = "' \
+        | sed -e 's/^PACKAGES = "//' | sed 's/"$//' | tr ' ' '\n') \
+    && echo "face packages: [$(echo $packages)]" \
+    && ! echo "$packages" | grep -q insightface \
+    && echo "$packages" > /tmp/packages.txt \
     && python -m pip install --no-deps --no-cache-dir -r /tmp/packages.txt
 RUN python -c "import urllib.request; urllib.request.urlretrieve('https://files.pythonhosted.org/packages/0b/8d/0f4af90999ca96cf8cb846eb5ae27c5ef5b390f9c090dd19e4fa76364c13/insightface-$INSIGHTFACE.tar.gz', '/tmp/insightface.tar.gz')" \
     && mkdir -p /tmp/insightface \
     && tar xzf /tmp/insightface.tar.gz -C /tmp/insightface --strip-components=1 \
     && rm -rf /tmp/insightface.tar.gz
 # Copied, not installed: its setup.py builds the extension and its console script is unused.
-# The library's `__init__`s and its model zoo import onnx, scikit-image and albumentations for
-# code the detector never runs; `app/face_analysis.py` needs only onnxruntime. So the detector
-# is imported by name, the re-exporting `__init__`s are emptied, and the model zoo keeps just
-# what the detector calls: `get_model`.
+# Every import of onnx, scikit-image and albumentations in the library sits in code the
+# detector never runs (`insightface/__init__.py` re-exports the model zoo, the utils and the
+# mask renderer; a few model-zoo and utils modules import onnx or skimage for 3D/mask
+# helpers). So the re-exporting `__init__`s are emptied, the detector is imported by name,
+# and the library's own `import` lines for those packages are dropped. The packages
+# themselves stay installed; only the imports go.
 RUN site=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])") \
-    && cp -r /tmp/insightface/insightface "$site/" \
+    && cp -r /tmp/insightface/insightface "$site/insightface" \
     && printf '__version__ = "0.7.3"\n' > "$site/insightface/__init__.py" \
     && : > "$site/insightface/app/__init__.py" \
-    && printf 'def get_model(path, **kwargs):\n' > "$site/insightface/model_zoo/model_zoo.py" \
-    && printf '    raise NotImplementedError("onnxruntime only")\n' >> "$site/insightface/model_zoo/model_zoo.py" \
     && printf 'from .model_zoo import get_model\n' > "$site/insightface/model_zoo/__init__.py" \
+    && sed -i \
+        -e '/^from \.storage import download, ensure_available, download_onnx$/d' \
+        -e '/^from \.filesystem import get_model_dir$/d' \
+        -e '/^from \.filesystem import makedirs, try_import_dali$/d' \
+        "$site/insightface/utils/__init__.py" \
+    && printf 'from .storage import ensure_available\nfrom .constant import *\n' \
+        >> "$site/insightface/utils/__init__.py" \
+    && sed -i \
+        -e '/^import onnx$/d' \
+        -e '/^from onnx import/d' \
+        -e '/^from skimage import transform as trans$/d' \
+        -e '/^from albumentations/d' \
+        -e '/^from \.inswapper import INSwapper$/d' \
+        -e '/^from \.\.utils import download_onnx$/d' \
+        "$site"/insightface/model_zoo/*.py "$site"/insightface/utils/*.py \
+    && python /tmp/strip_onnx_graph.py "$site/insightface" \
     && python -c "from insightface.app.face_analysis import FaceAnalysis; import onnxruntime, cv2; print('faces ready', onnxruntime.__version__)" \
-    && rm -rf /tmp/insightface /tmp/faces.py
+    && rm -rf /tmp/insightface /tmp/faces.py /tmp/strip_onnx_graph.py
 
 COPY . .
 
