@@ -5,9 +5,9 @@ A model is optional. Without `PINSAVER_FACES=1` (or without the packages it need
 function here is a no-op and the rest of the feature keeps working: nothing is ever detected,
 and the ranking simply has no person to match on.
 
-`detect` runs at save time, in the same pass that describes the image. The grouping is not
-done per save: `add_faces` appends a picture's faces to the people already stored, and
-`Clusterer` re-groups the whole archive when the integrity check at start asks it to.
+`detect` runs at save time, in the same pass that describes the image. `Clusterer` keeps the
+people of the archive as one anchor per person, so a new picture joins them without reading
+the whole table, and re-groups everything when the integrity check at start asks it to.
 """
 from __future__ import annotations
 
@@ -22,9 +22,10 @@ from models import get_base_path
 #: buffalo_l; a lower one merges different people, a higher one splits the same face.
 SAME_PERSON = 0.6
 
-#: InsightFace's own package is a source distribution, so the image installs it with `--no-deps`
-#: and these are the parts it needs at run time (the rest is training and plotting code).
-PACKAGES = "insightface==0.7.3 onnxruntime==1.23.2 opencv-python-headless==4.12.0.88"
+#: What a host running `describe.py` needs in addition to requirements.txt. The image does
+#: not use this line: there InsightFace comes from its sources (see the Dockerfile), so a host
+#: that installs it here needs a C++ compiler for its 3D module and `onnx` for its model zoo.
+PACKAGES = "insightface==0.7.3 onnxruntime==1.23.2 opencv-python-headless==4.12.0.88 onnx==1.19.1"
 
 _app = None
 _app_failed = False
