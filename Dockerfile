@@ -44,9 +44,18 @@ RUN python -c "import urllib.request; urllib.request.urlretrieve('https://files.
     && tar xzf /tmp/insightface.tar.gz -C /tmp/insightface --strip-components=1 \
     && rm -rf /tmp/insightface.tar.gz
 # Copied, not installed: its setup.py builds the extension and its console script is unused.
+# The library's `__init__`s and its model zoo import onnx, scikit-image and albumentations for
+# code the detector never runs; `app/face_analysis.py` needs only onnxruntime. So the detector
+# is imported by name, the re-exporting `__init__`s are emptied, and the model zoo keeps just
+# what the detector calls: `get_model`.
 RUN site=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])") \
     && cp -r /tmp/insightface/insightface "$site/" \
-    && python -c "import insightface, onnxruntime, cv2; print('faces ready', onnxruntime.__version__)" \
+    && printf '__version__ = "0.7.3"\n' > "$site/insightface/__init__.py" \
+    && : > "$site/insightface/app/__init__.py" \
+    && printf 'def get_model(path, **kwargs):\n' > "$site/insightface/model_zoo/model_zoo.py" \
+    && printf '    raise NotImplementedError("onnxruntime only")\n' >> "$site/insightface/model_zoo/model_zoo.py" \
+    && printf 'from .model_zoo import get_model\n' > "$site/insightface/model_zoo/__init__.py" \
+    && python -c "from insightface.app.face_analysis import FaceAnalysis; import onnxruntime, cv2; print('faces ready', onnxruntime.__version__)" \
     && rm -rf /tmp/insightface /tmp/faces.py
 
 COPY . .
