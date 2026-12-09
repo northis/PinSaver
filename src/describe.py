@@ -57,14 +57,20 @@ def describe_file(conn: sqlite3.Connection, file_id: str) -> None:
     Tag one stored image and record who is on it.
 
     Does nothing when the file is gone. Raises whatever the model raised, so the caller can
-    record the reason; nothing is written in that case, and a retry starts over.
+    record the reason; nothing is written in that case, and a retry starts over. The faces are
+    written even when the model failed, so an image whose description is still on its way is
+    already matchable by the people on it.
     """
     path = image_path(file_id)
     if path is None:
         raise FileNotFoundError(f"no image on disk for {file_id}")
 
-    tags = vision.describe(path)
-    embedding = embedder.embed(vision.text_for_embedding(tags))
+    try:
+        tags = vision.describe(path)
+        embedding = embedder.embed(vision.text_for_embedding(tags))
+    except Exception:
+        _record_faces(conn, file_id, path)
+        raise
 
     conn.execute(
         """
@@ -101,14 +107,61 @@ def describe_file(conn: sqlite3.Connection, file_id: str) -> None:
         ),
     )
 
+    conn.commit()
+
+
+def _record_faces(conn: sqlite3.Connection, file_id: str, path: Path) -> None:
+    """Detect and store the faces of one image; a failed model must not stop that."""
+    try:
+        detected = faces.detect(path)
+    except Exception:
+        return
+
     conn.execute("DELETE FROM face WHERE file_id = ?", (file_id,))
-    for face in faces.detect(path):
+    for face in detected:
         conn.execute(
             "INSERT INTO face (file_id, box, vector) VALUES (?, ?, ?)",
             (file_id, face["box"], face["vector"]),
         )
-
     conn.commit()
+
+
+def enqueue_faces(conn: sqlite3.Connection) -> int:
+    """
+    Queue every image that has no faces stored, and return how many were queued.
+
+    `detect` runs inside the describe job, so a file that was described before faces were
+    switched on has tags but no faces and is never picked up by the batch.
+    """
+    conn.execute("DELETE FROM jobs WHERE kind = 'faces' AND file_id IN (SELECT file_id FROM face)")
+    cursor = conn.execute(
+        "INSERT OR IGNORE INTO jobs (file_id, kind) "
+        "SELECT DISTINCT p.file_id, 'faces' FROM pins p "
+        "WHERE p.file_id NOT IN (SELECT file_id FROM face)"
+    )
+    conn.commit()
+    return cursor.rowcount
+
+
+def run_one_face(conn: sqlite3.Connection) -> bool:
+    """Detect the faces of one queued image; nothing at all when the detector is off."""
+    if not faces.available():
+        return False
+
+    row = conn.execute(
+        "SELECT id, file_id FROM jobs WHERE kind = 'faces' ORDER BY id LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return False
+
+    path = image_path(row["file_id"])
+    if path is not None:
+        _record_faces(conn, row["file_id"], path)
+
+    # A file that is gone from disk leaves the queue too: it is not coming back by itself
+    conn.execute("DELETE FROM jobs WHERE id = ?", (row["id"],))
+    conn.commit()
+    return True
 
 
 def enqueue(conn: sqlite3.Connection, file_id: str, kind: str = "describe") -> None:
@@ -203,6 +256,7 @@ def status(conn: sqlite3.Connection) -> dict:
     return {
         "described": conn.execute("SELECT COUNT(*) FROM pin_tags").fetchone()[0],
         "images": conn.execute("SELECT COUNT(DISTINCT file_id) FROM pins").fetchone()[0],
+        "peopled": conn.execute("SELECT COUNT(DISTINCT file_id) FROM face").fetchone()[0],
         "queued": pending(conn),
         "failing": conn.execute("SELECT COUNT(*) FROM jobs WHERE attempts > 0").fetchone()[0],
     }
@@ -231,6 +285,41 @@ def load_env() -> None:
     load_dotenv(REPO_ROOT / ".env")
 
 
+def _load_face_models():
+    """The detector, or the reason it is not there: grouping faces needs it loaded."""
+    if not faces.available():
+        raise SystemExit("faces are off: set PINSAVER_FACES=1 and install src/requirements-tools.txt")
+
+
+def _tag_faces(args) -> int:
+    """
+    `--faces`: find and group faces on this host.
+
+    The container has no detector, and face detection runs inside the describe job, so a file
+    described by the container has tags and no faces. This host does that half.
+    """
+    conn = open_connection()
+    try:
+        if args.status:
+            counts = status(conn)
+            print(f"faces:     {counts['peopled']} of {counts['images']} images")
+            return 0
+
+        _load_face_models()
+        print(f"queued {enqueue_faces(conn)} images without faces; Ctrl+C leaves the rest queued")
+        done = 0
+        try:
+            while run_one_face(conn):
+                done += 1
+        except KeyboardInterrupt:
+            return 130
+
+        print(f"scanned {done} images, grouped {faces.assign_person(conn)} faces by person")
+    finally:
+        conn.close()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """
     `python src/describe.py` — the batch over the whole archive.
@@ -245,7 +334,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="work the queue here, not on the server")
     parser.add_argument("--status", action="store_true", help="show what is tagged and what waits")
     parser.add_argument("--retry", action="store_true", help="let given-up files be tried again")
+    parser.add_argument(
+        "--faces", action="store_true",
+        help="find the faces of every image without them, on this host (needs PINSAVER_FACES=1)",
+    )
     args = parser.parse_args(argv)
+
+    if args.faces:
+        return _tag_faces(args)
 
     conn = open_connection()
     try:
@@ -257,9 +353,10 @@ def main(argv: list[str] | None = None) -> int:
         counts = status(conn)
         if args.status:
             print(f"described: {counts['described']} of {counts['images']} images")
+            print(f"faces:     {counts['peopled']} images")
             print(f"queued:    {counts['queued']} ({counts['failing']} failed at least once)")
             print(f"vision:    {'configured' if vision.configured() else 'PINSAVER_VISION_API_KEY is empty'}")
-            print(f"faces:     {'on' if faces.enabled() else 'off (set PINSAVER_FACES=1)'}")
+            print(f"detector:  {'on' if faces.available() else 'off (set PINSAVER_FACES=1)'}")
             return 0
 
         print(f"queued {enqueue_undescribed(conn)} images; the server describes them in the background")

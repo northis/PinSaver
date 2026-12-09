@@ -73,6 +73,9 @@ let swipeTracking = false;
 // The gallery shows the whole archive on the main page and only the similar pins while a pin
 // is open: the arrows and the counter then describe that list, not the archive.
 let carouselList = () => allPins;
+//: The pin the lightbox was last pointed at from the pin page, or null in the gallery: it
+// says which list is the archive's and which is a pin page's.
+let carouselPin = null;
 
 function openCarousel(index) {
     carouselIndex = index;
@@ -120,6 +123,14 @@ function updateCarousel() {
         nextImg.src = pins[carouselIndex + 1].image_url;
     }
 
+    // The pin page's own list continues the way the gallery's does: the archive's pages are
+    // the gallery's job. The list holds the pin itself only when the big picture was clicked.
+    if (carouselPin) {
+        const mainOnly = pins.length === 1 && pins[0].pin_id === carouselPin;
+        nextBtn.disabled = mainOnly && !similarHasMore;
+        if (carouselIndex >= pins.length - 3) loadSimilarPage();
+    }
+
     // Load more pins if near the end
     if (pins === allPins && carouselIndex >= allPins.length - 3 && hasMore && !carouselLoading) {
         loadMoreForCarousel();
@@ -165,6 +176,13 @@ function carouselNext() {
     if (carouselIndex < pins.length - 1) {
         carouselIndex++;
         updateCarousel();
+    } else if (carouselPin && similarHasMore) {
+        loadSimilarPage().then(() => {
+            if (carouselIndex < lastSimilar.length - 1) {
+                carouselIndex++;
+                updateCarousel();
+            }
+        });
     } else if (pins === allPins && hasMore) {
         loadMoreForCarousel().then(() => {
             if (carouselIndex < allPins.length - 1) {
@@ -424,10 +442,26 @@ const observer = new IntersectionObserver((entries) => {
 
 observer.observe(sentinel);
 
+// The pin page's own flow: the next page of similar pins when its end comes into view, and
+// nothing while the gallery is on screen. The sentinel sits at the top of the window when the
+// pin page opens with nothing in it, so this fires at once; the guard in `loadSimilarPage`
+// keeps that from asking for a page before the list is cleared.
+const similarSentinel = document.getElementById('similarSentinel');
+new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting && openPinId) loadSimilarPage();
+}, { rootMargin: '500px' }).observe(similarSentinel);
+
 let resizeTimeout;
 window.addEventListener('resize', () => {
     clearTimeout(resizeTimeout);
-    resizeTimeout = setTimeout(fullRelayout, 150);
+    resizeTimeout = setTimeout(() => {
+        fullRelayout();
+        // The pin page's masonry is measured in pixels, so it has to be rebuilt for a new width
+        if (openPinId) {
+            similarCards.forEach((card, i) => { similarHeights[i] = 0; });
+            layoutSimilar();
+        }
+    }, 150);
 });
 
 // Header hide/show on scroll
@@ -912,6 +946,10 @@ function syncSortButtons() {
 }
 
 function changeSort(newSort) {
+    // The sort buttons belong to the gallery: choosing one leaves the pin page for the gallery
+    // in that order, which is what a reader pressing them there expects
+    if (openPinId) closePin();
+
     // Handle "deleted" as a filter toggle, not a sort
     if (newSort === 'deleted') {
         showDeleted = !showDeleted;
@@ -925,6 +963,7 @@ function changeSort(newSort) {
     // The order lives in the address, so Back returns to the previous view of the gallery
     // and a copied link opens the same one
     replaceGalleryUrl();
+    window.scrollTo(0, 0);
     resetGallery();
 }
 
@@ -1121,7 +1160,6 @@ function openPin(pinId, replace) {
     } else {
         history.pushState({ pin: pinId }, '', url);
     }
-    closePin();
     renderPinPage(pinId);
 }
 
@@ -1129,6 +1167,7 @@ function closePin() {
     if (openPinId === null) return;
     openPinId = null;
     carouselList = () => allPins;
+    carouselPin = null;
     pinPage.hidden = true;
     document.body.classList.remove('pin-open');
 }
@@ -1137,11 +1176,11 @@ function showGallery() {
     // Leaving the pin from the page itself goes Back rather than forward: the gallery entry
     // is already behind it, and Escape must not pile up entries. A link opened directly has
     // no gallery behind it, so it becomes the default gallery instead of a dead end.
-    closePin();
     if (history.state && history.state.pin && pinOpenedHere) {
         history.back();
         return;
     }
+    closePin();
     replaceGalleryUrl();
     window.scrollTo(0, 0);
 }
@@ -1212,7 +1251,7 @@ function renderPinTags(tags) {
     }
 }
 
-function renderSimilarCard(item) {
+function renderSimilarCard(item, index) {
     const card = document.createElement('div');
     card.className = 'pin-card';
     card.dataset.pinId = item.pin_id;
@@ -1229,10 +1268,12 @@ function renderSimilarCard(item) {
     img.alt = `Similar pin ${item.pin_id}`;
     img.loading = 'lazy';
     openBtn.appendChild(img);
+    // The index travels with the card: the list it opens in is the one the card was rendered
+    // for, whatever a click on the big picture may have pointed the lightbox at since
     openBtn.onclick = () => {
-        const list = currentSimilar();
-        const index = list.findIndex(p => p.pin_id === item.pin_id);
-        if (index > -1) openCarousel(index);
+        carouselList = () => lastSimilar;
+        carouselPin = openPinId;
+        openCarousel(index);
     };
 
     const info = document.createElement('button');
@@ -1262,10 +1303,9 @@ function renderSimilarCard(item) {
 
 let pinPageToken = 0;
 let lastSimilar = [];
-
-function currentSimilar() {
-    return lastSimilar;
-}
+//: The pin page's own pagination: how many neighbours are loaded and how many there are.
+let similarHasMore = false;
+let similarLoading = false;
 
 // ---- similar pins on the pin page ------------------------------------------------
 // The gallery's masonry again, with its card size and its gaps, laid out beside the picture:
@@ -1275,7 +1315,6 @@ function currentSimilar() {
 //
 // The widths are measured on this page, never on the gallery: the gallery is hidden while a
 // pin is open (`display: none`), so its own measurements come back as 0.
-let similarHeight = 0;
 
 //: The pin page's inner width: the layout box, already inside the page's padding.
 function pinPageWidth() {
@@ -1283,11 +1322,12 @@ function pinPageWidth() {
 }
 
 // The gallery's own column rule, applied to this page: how many cards of the gallery's
-// smallest width fit, and how wide each one then is.
+// smallest width fit, and how wide each one then is. The picture takes the first column, so on
+// a narrow window it is narrower than a gallery card and two cards still fit beside it.
 function pinPageColumnWidth() {
     const width = pinPageWidth();
     const columns = Math.max(2, Math.floor((width + GAP) / (MIN_COL_WIDTH + GAP)));
-    return (width - (columns - 1) * GAP) / columns;
+    return Math.max(120, (width - (columns - 1) * GAP) / columns);
 }
 
 // The picture's height holds its place in the flow, and the cards start right of its column.
@@ -1303,9 +1343,13 @@ function resetSimilar() {
     placeSimilarGallery();
 }
 
-function layoutSimilar(items) {
+// The cards as they are on the page, in list order: re-placing them moves them, not rebuilds
+// them, so a loaded picture is never thrown away and fetched again.
+let similarCards = [];
+let similarHeights = [];
+
+function layoutSimilar() {
     const colWidth = pinPageColumnWidth();
-    // The space right of the picture's column, how many whole cards fit in it, and where they start
     const startX = colWidth + GAP;
     const free = Math.max(colWidth, pinPageWidth() - startX);
     const columns = Math.max(1, Math.floor((free + GAP) / (colWidth + GAP)));
@@ -1313,42 +1357,88 @@ function layoutSimilar(items) {
     similarGallery.style.left = startX + 'px';
     pinLayout.style.setProperty('--beside', (pinMain.offsetTop + pinMain.offsetHeight) + 'px');
 
-    const heights = new Array(columns).fill(0);
-    similarGallery.innerHTML = '';
-
-    const fragment = document.createDocumentFragment();
-    const cards = items.map(item => {
-        const card = renderSimilarCard(item);
-        card.style.width = colWidth + 'px';
-        card.style.transform = 'translate(0, 0)';
-        card.style.opacity = '0';
-        return card;
-    });
-    for (const card of cards) fragment.appendChild(card);
-    similarGallery.appendChild(fragment);
+    similarCards.forEach(card => { card.style.width = colWidth + 'px'; });
+    pinMain.style.width = colWidth + 'px';
+    placeSimilarGallery();
 
     // One batched read of every card height, then one batched write of every position
-    const cardHeights = cards.map(card => {
+    const heights = new Array(columns).fill(0);
+    const measured = similarCards.map((card, i) => {
         const image = card.querySelector('img');
-        const photoHeight = image.naturalWidth
-            ? image.naturalHeight * (colWidth / image.naturalWidth)
-            : colWidth * 1.3;
-        return photoHeight + card.querySelector('.pin-info').offsetHeight;
+        if (!similarHeights[i] && image.naturalWidth) {
+            similarHeights[i] = image.naturalHeight * (colWidth / image.naturalWidth)
+                + card.querySelector('.pin-info').offsetHeight;
+        }
+        return similarHeights[i] || colWidth * 1.3 + card.querySelector('.pin-info').offsetHeight;
     });
 
-    cards.forEach((card, i) => {
+    similarCards.forEach((card, i) => {
         let column = 0;
         for (let c = 1; c < columns; c++) {
             if (heights[c] < heights[column]) column = c;
         }
         card.style.transform = `translate(${column * (colWidth + GAP)}px, ${heights[column]}px)`;
-        card.style.transition = 'opacity 0.3s ease';
-        card.style.opacity = '1';
-        heights[column] += cardHeights[i] + GAP;
+        heights[column] += measured[i] + GAP;
     });
 
-    similarHeight = Math.max(0, ...heights);
-    similarGallery.style.height = similarHeight + 'px';
+    similarGallery.style.height = Math.max(0, ...heights) + 'px';
+}
+
+// A card's picture arrived: its real height replaces the guess, and the cards move
+function similarImageLoaded(card, index) {
+    similarHeights[index] = 0;
+    layoutSimilar();
+    card.style.opacity = '1';
+}
+
+// One page of neighbours, appended to the list the carousel walks and to the page
+async function loadSimilarPage() {
+    if (similarLoading || !similarHasMore || openPinId === null) return;
+    similarLoading = true;
+    const token = pinPageToken;
+
+    let data;
+    try {
+        const response = await fetch(
+            `/api/pins/${encodeURIComponent(openPinId)}/similar?offset=${lastSimilar.length}&limit=${BATCH_SIZE}`
+        );
+        if (!response.ok) throw new Error(`similar ${response.status}`);
+        data = await response.json();
+    } catch (error) {
+        similarHasMore = false;
+        return;
+    } finally {
+        similarLoading = false;
+    }
+    // Another pin was opened meanwhile, or this one was closed
+    if (token !== pinPageToken) return;
+
+    const items = data.similar;
+    similarHasMore = data.has_more;
+    const firstIndex = lastSimilar.length;
+    lastSimilar.push(...items);
+    similarTitle.textContent = lastSimilar.length ? 'Similar' : 'Nothing similar yet';
+
+    const colWidth = pinPageColumnWidth();
+    for (const [offset, item] of items.entries()) {
+        const index = firstIndex + offset;
+        const card = renderSimilarCard(item, index);
+        card.style.width = colWidth + 'px';
+        card.style.transform = 'translate(0, 0)';
+        card.style.opacity = '0';
+        similarGallery.appendChild(card);
+        similarCards.push(card);
+        similarHeights.push(0);
+
+        const image = card.querySelector('img');
+        const loaded = () => {
+            card.style.transition = 'opacity 0.3s ease';
+            similarImageLoaded(card, index);
+        };
+        if (image.complete && image.naturalWidth) loaded();
+        else image.addEventListener('load', loaded, { once: true });
+    }
+    layoutSimilar();
 }
 
 async function renderPinPage(pinId) {
@@ -1361,11 +1451,20 @@ async function renderPinPage(pinId) {
     pinTags.textContent = '';
     pinTags.classList.remove('pending');
     renderPinTags(undefined);
-    similarGrid.innerHTML = '';
     similarTitle.textContent = 'Similar';
     lastSimilar = [];
+    similarCards = [];
+    similarHeights = [];
+    similarHasMore = false;
+    similarLoading = false;
     carouselList = () => lastSimilar;
+    carouselPin = pinId;
     window.scrollTo(0, 0);
+
+    // The picture's own size is known before the call returns, so it is laid out at the column's
+    // width at once: without it the browser paints it at its full resolution for as long as the
+    // request takes
+    resetSimilar();
 
     let data;
     try {
@@ -1390,6 +1489,7 @@ async function renderPinPage(pinId) {
     // The big picture keeps the lightbox habit: clicking it shows it full window
     image.onclick = () => {
         carouselList = () => [pin];
+        carouselPin = pin.pin_id;
         openCarousel(0);
     };
 
@@ -1416,27 +1516,17 @@ async function renderPinPage(pinId) {
     pinMain.appendChild(meta);
     renderPinTags(data.tags);
 
-    let items = [];
-    try {
-        const response = await fetch(`/api/pins/${encodeURIComponent(pinId)}/similar?limit=24`);
-        if (response.ok) items = (await response.json()).similar;
-    } catch (error) {
-        items = [];
-    }
-    if (token !== pinPageToken) return;
+    // The picture arrived: its height is what decides where a short row of cards ends and the
+    // rest continue under it
+    const relayout = () => layoutSimilar();
+    if (image.complete) relayout();
+    else image.addEventListener('load', relayout, { once: true });
 
-    lastSimilar = items;
-    similarTitle.textContent = items.length ? 'Similar' : 'Nothing similar yet';
-    resetSimilar();
-    layoutSimilar(items);
-
-    // The picture arrived with the cards: its height is what decides where a short row of
-    // cards ends and the rest continue under it
-    const big = pinMain.querySelector('.pin-main-image');
-    if (big) {
-        const relayout = () => layoutSimilar(lastSimilar);
-        if (big.complete) relayout();
-        else big.addEventListener('load', relayout, { once: true });
+    similarHasMore = true;
+    await loadSimilarPage();
+    // The first page fits in the window: the reader is already at the end of the flow
+    if (similarHasMore && similarSentinel.getBoundingClientRect().top < window.innerHeight + 500) {
+        await loadSimilarPage();
     }
 }
 
@@ -1452,7 +1542,9 @@ function syncPinFromUrl() {
         currentSort = wanted.sort;
         showDeleted = wanted.deleted;
         syncSortButtons();
+        // The order on the pin page changes which gallery waits behind it
         if (!pinId) resetGallery();
+        else pinOpenedHere = true;
     }
 
     if (pinId && pinId !== openPinId) {
@@ -1468,14 +1560,22 @@ window.addEventListener('popstate', syncPinFromUrl);
 // The gallery's order is in the URL: a link with ?sort=oldest opens in that order, and a pin
 // link keeps it for the Return button.
 const startSort = sortFromUrl();
+const startParams = new URLSearchParams(window.location.search);
 currentSort = startSort.sort;
 showDeleted = startSort.deleted;
 syncSortButtons();
 
-// A pin link opens the pin page straight away, before the gallery has finished loading
-if (new URLSearchParams(window.location.search).get('pin')) {
-    pinOpenedHere = false;
-    renderPinPage(new URLSearchParams(window.location.search).get('pin'));
+// A pin link opens the pin page straight away, before the gallery has finished loading. It
+// still has a gallery behind it: an order in the address loads that gallery under the pin,
+// so going back never lands on a gallery with another order.
+const startPinId = startParams.get('pin');
+if (startPinId) {
+    pinOpenedHere = Boolean(startParams.get('sort') || startParams.get('deleted'));
+    if (pinOpenedHere) {
+        requestId += 1;
+        resetGallery();
+    }
+    renderPinPage(startPinId);
 }
 
 // ---- load profiling ---------------------------------------------------------

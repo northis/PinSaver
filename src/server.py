@@ -28,6 +28,7 @@ from pydantic import BaseModel
 
 import backup
 import describe
+import faces
 import images
 import similar
 from archive import AddPinError, add_pin_from_url, add_web_image, add_web_image_bytes
@@ -367,19 +368,26 @@ def get_pin(pin_id: str):
 
 
 @app.get("/api/pins/{pin_id}/similar")
-def get_similar_pins(pin_id: str, limit: int = Query(24, ge=1, le=100)):
+def get_similar_pins(
+    pin_id: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+):
     """
-    The pins closest to this one: the same people first, then the same categories.
+    One page of the pins closest to this one: the faces first, then the description.
 
-    The ranking is computed per request and never stored (`similar.py`).
+    The ranking is computed per request and never stored (`similar.py`); it covers the whole
+    archive on every page, so the order cannot change while the pin page scrolls.
 
     Args:
         pin_id: the pin to find neighbours for.
+        offset: how many neighbours to skip.
         limit: how many to return (max 100).
 
     Returns:
         Dictionary with the `similar` array, each entry carrying its own pin fields, its
-        image URL, a `score`, and whether a person matched.
+        image URL, a `score`, how alike the faces are (`face_match`, `person_match`), and
+        `total`/`has_more` for the next page.
 
     Raises:
         HTTPException: 404 when there is no such pin.
@@ -390,7 +398,14 @@ def get_similar_pins(pin_id: str, limit: int = Query(24, ge=1, le=100)):
         if file_id is None:
             raise HTTPException(status_code=404, detail=f"Pin {pin_id} not found")
 
-        return {"pin_id": pin_id, "similar": similar.similar(conn, file_id, limit)}
+        total, items = similar.similar(conn, file_id, offset, limit)
+        return {
+            "pin_id": pin_id,
+            "similar": items,
+            "total": total,
+            "offset": offset,
+            "has_more": offset + len(items) < total,
+        }
     finally:
         conn.close()
 
@@ -1084,6 +1099,11 @@ def start_tag_worker() -> None:
     """
     if os.getenv("PINSAVER_JOBS", "1") == "0":
         return
+
+    # InsightFace is not in the image and the model is hundreds of megabytes: a container that
+    # cannot detect a face must not try on every saved pin
+    if faces.enabled() and not faces.available():
+        print("PinSaver: PINSAVER_FACES=1 but InsightFace is not installed; faces are off", flush=True)
 
     threading.Thread(target=_tag_worker_loop, name="tag-worker", daemon=True).start()
 

@@ -1,34 +1,41 @@
 """
 "Similar pins": the ranking the pin page shows to the right of and below the pin itself.
 
-Three levels, strongest first:
-  1. the same person (`face_person`): two pictures of one person belong together whatever else
-     they show;
-  2. the same categories: scene, pose, outfit and media kind, one point each;
-  3. the closeness of the descriptions (`pin_tags.embedding`), which catches "similar but not
-     the same" where no category matches.
+Strongest first:
+  1. the people on the main pin (`face`: how alike the best pair of faces is) — the main
+     criterion, as asked for: a picture of the same person belongs with it whatever else it
+     shows, and an anime redraw of that person counts too, because faces compare as faces;
+  2. the closeness of the descriptions (`pin_tags.embedding`): the free tags carry what no
+     category does — the same room, the same style, a redraw — and a scene match falls out
+     of the same cosine;
+  3. the categories that match exactly, one point each.
 
-Nothing is stored: 10 000 rows are a fast query, and a stored ranking would have to be
-rebuilt on every new pin.
+Everything compares as one matrix-multiply over the whole archive, so the cost does not grow
+with a loop over pins. Nothing is stored: a stored ranking would have to be rebuilt on every
+new pin.
 """
 from __future__ import annotations
 
 import json
 import sqlite3
 
-import embedder
-from models import get_originals_path
+import numpy as np
 
 import describe
+import embeds
+import embedder
+import faces
+from models import get_originals_path
 
 #: Category fields compared with equality.
 MATCH_FIELDS = ("scene", "media_kind", "pose", "outfit_top", "outfit_bottom", "shoes")
 
-#: How much one shared person outweighs categories: a person match alone beats four
-#: matching categories, and any person match comes first.
-PERSON_WEIGHT = 10.0
-CATEGORY_WEIGHT = 1.0
+#: How much each part of the ranking weighs. The faces are the main criterion: the best pair
+#: of faces alone (10) beats a perfect description match (6), and with a weaker pair the two
+#: add up, so "same person in another room" still ranks above "another person in this room".
+FACE_WEIGHT = 10.0
 EMBEDDING_WEIGHT = 6.0
+CATEGORY_WEIGHT = 1.0
 
 
 def file_id_for(conn: sqlite3.Connection, pin_id: str) -> str | None:
@@ -56,15 +63,35 @@ def tags_for(conn: sqlite3.Connection, file_id: str) -> dict | None:
     }
 
 
-def _people(conn: sqlite3.Connection) -> dict[str, set[int]]:
-    """Person ids per file id: one query builds the whole map."""
-    people: dict[str, set[int]] = {}
-    for row in conn.execute(
-        "SELECT f.file_id AS file_id, p.person_id AS person_id "
-        "FROM face f JOIN face_person p ON p.face_id = f.id"
-    ):
-        people.setdefault(row["file_id"], set()).add(row["person_id"])
-    return people
+def _by_file(conn: sqlite3.Connection, query: str, params: tuple = ()) -> dict[str, list[np.ndarray]]:
+    """Vectors of one query, keyed by the file they belong to."""
+    grouped: dict[str, list[np.ndarray]] = {}
+    for row in conn.execute(query, params):
+        grouped.setdefault(row["file_id"], []).append(embeds.from_bytes(row["vector"]))
+    return grouped
+
+
+def _best_match(
+    own: list[np.ndarray], others: dict[str, list[np.ndarray]]
+) -> dict[str, float]:
+    """
+    How alike the best pair of faces of the pin and of another image is, per file.
+
+    Every face of the pin against every face of the other image: the picture of a group ranks
+    high when any one person on it is the person on the pin. Zero when both sides have no face.
+    """
+    if not own or not others:
+        return {}
+
+    width = len(own[0])
+    mine = embeds.matrix(own, width)
+    result = {}
+    for file_id, vectors in others.items():
+        if len(vectors[0]) != width:
+            continue
+        theirs = embeds.matrix(vectors, width)
+        result[file_id] = float((mine @ theirs.T).max())
+    return result
 
 
 def _has_image(file_id: str) -> bool:
@@ -82,50 +109,25 @@ def _image_url(conn: sqlite3.Connection, file_id: str) -> str:
     return f"/images/{file_id}.{row['file_extension'] if row else 'jpg'}"
 
 
-def score(
-    tags: dict | None,
-    people: set[int],
-    other: dict,
-    other_people: set[int],
-    other_vector,
-    vector,
-) -> float:
+def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
     """
-    How similar `other` is to the pin, higher meaning closer; 0 means "not at all".
+    Every pin of the archive ordered by how close it is to one image, best first.
 
-    Keep in step with the constants above: a person match alone outweighs any number of
-    matching categories, so the face rows come first on the page.
-    """
-    total = 0.0
+    The whole list, not a page: the pin page scrolls through it and asks for slices, so the
+    order cannot change between two requests.
 
-    if people and other_people and people & other_people:
-        total += PERSON_WEIGHT
-
-    if tags and other:
-        for field in MATCH_FIELDS:
-            if tags.get(field) and tags.get(field) == other.get(field):
-                total += CATEGORY_WEIGHT
-
-    if vector is not None and other_vector is not None and len(vector) == len(other_vector):
-        total += EMBEDDING_WEIGHT * float(vector @ other_vector)
-
-    return total
-
-
-def similar(conn: sqlite3.Connection, file_id: str, limit: int = 24) -> list[dict]:
-    """
-    The pins closest to one image, best first.
-
-    Images that are not on disk are left out: the page would trade a picture for a blank
-    card. The result has no pin with the same file id, so a duplicate never shows up as its
-    own neighbour.
+    Images with no description are left out: nothing can be said about them yet. The pin
+    itself may have none — its faces still match.
     """
     source = conn.execute("SELECT * FROM pin_tags WHERE file_id = ?", (file_id,)).fetchone()
     tags = tags_for(conn, file_id)
     vector = embedder.from_bytes(source["embedding"]) if source else None
 
-    people = _people(conn)
-    own_people = people.get(file_id, set())
+    face_scores = _best_match(
+        _by_file(conn, "SELECT file_id, vector FROM face WHERE file_id = ?", (file_id,))
+        .get(file_id, []),
+        _by_file(conn, "SELECT file_id, vector FROM face WHERE file_id != ?", (file_id,)),
+    )
 
     rows = conn.execute(
         """
@@ -140,36 +142,35 @@ def similar(conn: sqlite3.Connection, file_id: str, limit: int = 24) -> list[dic
 
     scored = []
     for row in rows:
-        other = {
-            "scene": row["scene"],
-            "media_kind": row["media_kind"],
-            "pose": row["pose"],
-            "outfit_top": row["outfit_top"],
-            "outfit_bottom": row["outfit_bottom"],
-            "shoes": row["shoes"],
-        }
-        other_people = people.get(row["file_id"], set())
-        value = score(
-            tags, own_people, other, other_people,
-            embedder.from_bytes(row["embedding"]), vector,
-        )
+        # How alike the faces of the pin and the best face on this image are: the strongest
+        # signal there is, and the one that survives a redraw into another style
+        same_face = face_scores.get(row["file_id"], 0.0)
+        value = FACE_WEIGHT * same_face
+
+        other_vector = embedder.from_bytes(row["embedding"])
+        if vector is not None and other_vector is not None and len(vector) == len(other_vector):
+            value += EMBEDDING_WEIGHT * float(vector @ other_vector)
+
+        if tags:
+            for field in MATCH_FIELDS:
+                if tags.get(field) and tags.get(field) == row[field]:
+                    value += CATEGORY_WEIGHT
+
         if value <= 0:
             continue
-        scored.append((value, bool(own_people & other_people), row["file_id"]))
+        scored.append((value, row["file_id"], same_face))
 
-    # Ties: a person match first, then the best score, then whatever the id order gives, so
-    # the page does not reshuffle between two requests.
-    scored.sort(key=lambda item: (item[1], item[0]), reverse=True)
+    # Best score first; equal scores keep the id order the query returned, so two requests,
+    # and two pages of one list, never reshuffle the same archive
+    scored.sort(key=lambda item: item[0], reverse=True)
 
     result = []
-    for value, person_match, candidate in scored:
-        if len(result) >= limit:
-            break
+    for value, candidate, same_face in scored:
         if not _has_image(candidate):
             continue
 
         pin = conn.execute(
-            "SELECT pin_id, file_id, file_extension, pinterest_url, source_url, source_date, rating "
+            "SELECT pin_id, file_id, pinterest_url, source_url, source_date, rating "
             "FROM pins WHERE file_id = ? ORDER BY id LIMIT 1",
             (candidate,),
         ).fetchone()
@@ -185,8 +186,17 @@ def similar(conn: sqlite3.Connection, file_id: str, limit: int = 24) -> list[dic
             "rating": pin["rating"] or 0,
             "image_url": _image_url(conn, candidate),
             "score": round(value, 3),
-            "person_match": person_match,
+            "face_match": round(same_face, 3),
+            "person_match": same_face >= faces.SAME_PERSON,
             "tags": tags_for(conn, candidate),
         })
 
     return result
+
+
+def similar(
+    conn: sqlite3.Connection, file_id: str, offset: int = 0, limit: int = 50
+) -> tuple[int, list[dict]]:
+    """One page of `ranked` and how many neighbours there are in all."""
+    order = ranked(conn, file_id)
+    return len(order), order[offset:offset + limit]

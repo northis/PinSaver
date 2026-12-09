@@ -15,6 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
+import embeds
 from models import get_base_path
 
 MODEL_NAME = os.getenv(
@@ -75,11 +76,11 @@ def embed(text: str) -> bytes | None:
     norm = float(np.linalg.norm(vector))
     if norm == 0:
         return None
-    return (vector / norm).tobytes()
+    return embeds.to_bytes(vector / norm)
 
 
 def from_bytes(blob: bytes | None) -> np.ndarray | None:
     """A stored embedding as a vector, or None when there is none."""
     if not blob:
         return None
-    return np.frombuffer(blob, dtype=np.float32)
+    return embeds.from_bytes(blob)

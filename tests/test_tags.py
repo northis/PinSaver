@@ -15,6 +15,7 @@ import pytest
 
 import describe
 import embedder
+import faces
 import models
 import similar
 import vision
@@ -234,6 +235,15 @@ def test_a_described_file_is_stored_and_leaves_the_queue(data_dir: Path, monkeyp
 
 # ---------------------------------------------------------------- ranking
 
+def face(conn: sqlite3.Connection, file_id: str, *vector: float) -> None:
+    """A detected face of one image: the vectors are made up, only their angle matters."""
+    conn.execute(
+        "INSERT INTO face (file_id, vector) VALUES (?, ?)",
+        (file_id, np.array(vector, dtype=np.float32).tobytes()),
+    )
+    conn.commit()
+
+
 def test_the_same_person_comes_first(data_dir: Path) -> None:
     conn = open_db()
     for index in range(3):
@@ -246,17 +256,53 @@ def test_the_same_person_comes_first(data_dir: Path) -> None:
     # A different picture of the same person: one matching field, plus the shared face
     tag(conn, "file-2", scene="animals", pose="sitting")
 
-    conn.execute("INSERT INTO face (file_id, vector) VALUES ('file-0', ?)", (b"",))
-    conn.execute("INSERT INTO face (file_id, vector) VALUES ('file-2', ?)", (b"",))
-    conn.execute("INSERT INTO face_person (face_id, person_id) VALUES (1, 7)")
-    conn.execute("INSERT INTO face_person (face_id, person_id) VALUES (2, 7)")
-    conn.commit()
+    face(conn, "file-0", 1, 0, 0)
+    face(conn, "file-2", 0.95, 0.3, 0)
+    # A third person, nothing like the one on the pin
+    face(conn, "file-1", 0, 1, 0)
 
-    result = similar.similar(conn, "file-0")
+    total, result = similar.similar(conn, "file-0")
 
+    assert total == 2
     assert [item["file_id"] for item in result] == ["file-2", "file-1"]
     assert result[0]["person_match"] is True
     assert result[1]["person_match"] is False
+    conn.close()
+
+
+def test_a_group_picture_counts_for_the_person_on_it(data_dir: Path) -> None:
+    """Any one face on the other picture is enough: the rest of the people do not matter."""
+    conn = open_db()
+    for index in range(2):
+        add_pin(conn, str(index), f"file-{index}")
+        image(data_dir, f"file-{index}")
+    tag(conn, "file-0", scene="people")
+    tag(conn, "file-1", scene="people")
+
+    face(conn, "file-0", 1, 0, 0)
+    face(conn, "file-1", 0, 1, 0)
+    face(conn, "file-1", 0.98, 0.2, 0)
+
+    _, result = similar.similar(conn, "file-0")
+
+    assert result[0]["file_id"] == "file-1"
+    assert result[0]["person_match"] is True
+    conn.close()
+
+
+def test_the_ranking_is_split_into_pages(data_dir: Path) -> None:
+    conn = open_db()
+    for index in range(5):
+        add_pin(conn, str(index), f"file-{index}")
+        image(data_dir, f"file-{index}")
+        tag(conn, f"file-{index}", scene="people")
+
+    total, first = similar.similar(conn, "file-0", offset=0, limit=2)
+    _, second = similar.similar(conn, "file-0", offset=2, limit=2)
+
+    assert total == 4
+    assert [item["file_id"] for item in first] == ["file-1", "file-2"]
+    assert [item["file_id"] for item in second] == ["file-3", "file-4"]
     conn.close()
 
 
@@ -268,7 +314,7 @@ def test_an_image_missing_from_disk_is_not_offered(data_dir: Path) -> None:
     tag(conn, "file-0", scene="people")
     tag(conn, "file-1", scene="people")
 
-    assert similar.similar(conn, "file-0") == []
+    assert similar.similar(conn, "file-0") == (0, [])
     conn.close()
 
 
@@ -279,15 +325,43 @@ def test_a_pin_without_tags_still_gets_its_face_matches(data_dir: Path) -> None:
     image(data_dir, "file-0")
     image(data_dir, "file-1")
     tag(conn, "file-1", scene="people")
-    for face_id, file_id in ((1, "file-0"), (2, "file-1")):
-        conn.execute("INSERT INTO face (id, file_id, vector) VALUES (?, ?, ?)", (face_id, file_id, b""))
-        conn.execute("INSERT INTO face_person (face_id, person_id) VALUES (?, 3)", (face_id,))
-    conn.commit()
+    face(conn, "file-0", 1, 0, 0)
+    face(conn, "file-1", 0.9, 0.4, 0)
 
-    result = similar.similar(conn, "file-0")
+    _, result = similar.similar(conn, "file-0")
 
     assert [item["file_id"] for item in result] == ["file-1"]
     assert result[0]["person_match"] is True
+    conn.close()
+
+
+def test_faces_are_grouped_by_person(data_dir: Path) -> None:
+    """The same face twice is one person; another face is another person."""
+    conn = open_db()
+    for index in range(3):
+        add_pin(conn, str(index), f"file-{index}")
+        image(data_dir, f"file-{index}")
+
+    face(conn, "file-0", 1, 0, 0)
+    face(conn, "file-0", 0, 1, 0)  # two people on one picture
+    face(conn, "file-1", 0.97, 0.2, 0)
+    face(conn, "file-2", 0, 0, 1)
+
+    assert faces.assign_person(conn) == 4
+    # Two faces of one person on the first picture, one of them on the second, and a stranger
+    assert conn.execute("SELECT COUNT(DISTINCT person_id) FROM face_person").fetchone()[0] == 3
+    my_faces = conn.execute(
+        "SELECT COUNT(*) FROM face_person WHERE person_id = ("
+        "  SELECT person_id FROM face_person ORDER BY face_id LIMIT 1)"
+    ).fetchone()[0]
+    assert my_faces == 2
+    assert conn.execute(
+        "SELECT COUNT(DISTINCT person_id) FROM face_person WHERE face_id IN ("
+        "  SELECT id FROM face WHERE file_id IN ('file-0', 'file-1'))"
+    ).fetchone()[0] == 2
+
+    # A second run has nothing left to group
+    assert faces.assign_person(conn) == 0
     conn.close()
 
 
@@ -309,6 +383,7 @@ def test_api_returns_the_pin_and_its_neighbours(data_dir: Path, client) -> None:
     neighbours = client.get("/api/pins/10/similar")
     assert neighbours.status_code == 200
     assert [item["pin_id"] for item in neighbours.json()["similar"]] == ["11"]
+    assert neighbours.json()["has_more"] is False
 
 
 def test_api_answers_404_for_an_unknown_pin(client) -> None:

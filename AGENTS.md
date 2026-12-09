@@ -8,7 +8,7 @@ marks already-archived pins in favorites and pushes the archive back to Pinteres
 
 | Path | What is there |
 | --- | --- |
-| `src/` | FastAPI server and hand-run scripts (`server.py`, `models.py`, `archive.py`, `images.py`, `pinterest.py`, `importer.py`, `updateDelete.py`, `backup.py`, `convert_heic.py`, `buildinfo.py`, plus the tag pipeline `vision.py`, `embedder.py`, `faces.py`, `describe.py`, `similar.py`) |
+| `src/` | FastAPI server and hand-run scripts (`server.py`, `models.py`, `archive.py`, `images.py`, `pinterest.py`, `importer.py`, `updateDelete.py`, `backup.py`, `convert_heic.py`, `buildinfo.py`, plus the tag pipeline `vision.py`, `embedder.py`, `embeds.py`, `faces.py`, `describe.py`, `similar.py`) |
 | `src/static/` | web UI served as-is, no build step (HTML/CSS/JS, PWA manifest, icons, service worker, maintenance page `admin.*`) |
 | `extension/` | Chrome MV3 extension (content script, service worker, options page, icons) |
 | `tools/` | scripts run by hand whose output is committed (`make_extension_icons.py`, `make_pwa_icons.py`, `bump_version.py`) |
@@ -33,6 +33,7 @@ python src/migrate_data_dir.py                  # move the archive from the repo
 python src/convert_heic.py                      # convert stored HEIC originals to JPEG
 python src/repair_images.py                     # re-download originals missing from originals/
 python src/describe.py                          # queue every image that has no tags yet (--status, --run, --retry)
+python src/describe.py --faces                  # find faces and group them by person (host only, PINSAVER_FACES=1)
 python tools/bump_version.py X.Y.Z              # bump the version everywhere
 python tools/bump_version.py --check            # verify every copy of the version matches
 python tools/make_extension_icons.py            # regenerate extension PNGs from extension/icon.svg
@@ -119,6 +120,14 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 - The tag pipeline is optional all the way down: no key → no tags; no `fastembed` → no embeddings;
   no `PINSAVER_FACES=1` or no InsightFace → no faces. Each step degrades to the next-best ranking,
   and none of them may break a save.
+- Faces are detected **before** the vision call in `describe.describe_file`, so a model that is
+  down never costs a face. The detector is host-only (`requirements-tools.txt`), so the container
+  skips it and `faces.assign_person` — the step that writes `face_person` — runs there too:
+  `python src/describe.py --faces` on a host. Never add InsightFace to `requirements.txt`.
+- "Similar pins" (`src/similar.py`) compares the archive as matrices (`embeds.py`): faces first
+  (the best face pair, so a group picture counts), then the embedding, then exact categories. The
+  order is computed per request over the whole archive, and the pin page pages through it by
+  `offset`, so it never reshuffles between two pages.
 
 ## Conventions
 

@@ -416,6 +416,10 @@ body.pin-open .container {
 .pin-main-image {
     display: block;
     width: 100%;
+    /* The picture is in the page before the layout gives it a column: without this, it is
+       painted at its own resolution for as long as the first request takes */
+    max-height: 70vh;
+    object-fit: contain;
     cursor: zoom-in;
     background: #e0e0e0;
 }
