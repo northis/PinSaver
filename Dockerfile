@@ -24,27 +24,25 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt
 
 # Faces (src/faces.py): detected in the same pass that describes a saved pin, so the
-# detector lives in the image. InsightFace ships as a source distribution whose build wants g++
-# for a Cython extension of the 3D face module this code never imports, so its package is not
-# installed by pip: the sdist is unpacked and pip install takes the sources as a pure-Python
-# package. `pip download` only fetches the tarball - building is what it skips.
-# The wheels it needs come from the `PACKAGES` line of src/faces.py (a host uses the same
-# line); the models are not baked in either: they download into the archive's models/ on the
-# first save.
+# detector lives in the image. InsightFace's sdist builds a Cython extension for a 3D face
+# module this code never imports, and that build wants g++, so the package is never installed:
+# the wheels come from the `PACKAGES` line of src/faces.py, and the library itself is copied
+# as plain sources from its tarball. The models are not baked in either: they download into
+# the archive's models/ on the first save.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 COPY src/faces.py /tmp/faces.py
+ARG INSIGHTFACE=0.7.3
 RUN packages=$(tr -d '\r' < /tmp/faces.py | sed -n 's/^PACKAGES = "\(.*\)"$/\1/p') \
     && echo "face packages: [$packages]" \
+    && ! echo "$packages" | grep -q insightface \
     && python -m pip install --no-deps --no-cache-dir $packages
-RUN python -c "import urllib.request; urllib.request.urlretrieve('https://files.pythonhosted.org/packages/0b/8d/0f4af90999ca96cf8cb846eb5ae27c5ef5b390f9c090dd19e4fa76364c13/insightface-0.7.3.tar.gz', '/tmp/insightface.tar.gz')" \
+RUN python -c "import urllib.request; urllib.request.urlretrieve('https://files.pythonhosted.org/packages/0b/8d/0f4af90999ca96cf8cb846eb5ae27c5ef5b390f9c090dd19e4fa76364c13/insightface-$INSIGHTFACE.tar.gz', '/tmp/insightface.tar.gz')" \
     && mkdir -p /tmp/insightface \
     && tar xzf /tmp/insightface.tar.gz -C /tmp/insightface --strip-components=1 \
     && rm -rf /tmp/insightface.tar.gz
-# The library is copied, not installed: its setup.py builds the extension, its console script
-# is never used, and it declares `onnx` which only a few of its model-zoo files import - the
-# detector (insightface.app, onnxruntime) does not.
+# Copied, not installed: its setup.py builds the extension and its console script is unused.
 RUN site=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])") \
     && cp -r /tmp/insightface/insightface "$site/" \
     && python -c "import insightface, onnxruntime, cv2; print('faces ready', onnxruntime.__version__)" \
