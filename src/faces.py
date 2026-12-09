@@ -44,6 +44,23 @@ def enabled() -> bool:
     return os.getenv("PINSAVER_FACES", "") == "1"
 
 
+def unavailable_reason() -> str:
+    """
+    Why faces are off here, in one line, or '' when they are on.
+
+    A host that never installed the detector and a container with the switch off look the
+    same from outside; saying which it is saves the next reader a wrong guess.
+    """
+    if not enabled():
+        try:
+            import insightface  # noqa: F401
+        except ImportError:
+            return ("PINSAVER_FACES is not set, and InsightFace is not installed here - "
+                    "faces are found by the container")
+        return "PINSAVER_FACES is not set (set it to 1 to find faces here)"
+    return "" if _app_instance() is not None else "the detector did not load (models or packages missing)"
+
+
 def models_dir() -> Path:
     """
     Where InsightFace keeps the downloaded models: the archive's `models/models/<name>`.

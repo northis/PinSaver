@@ -347,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"faces:     {counts['peopled']} images")
             print(f"queued:    {counts['queued']} ({counts['failing']} failed at least once)")
             print(f"vision:    {'configured' if vision.configured() else 'PINSAVER_VISION_API_KEY is empty'}")
-            print(f"detector:  {'on' if faces.available() else 'off (set PINSAVER_FACES=1)'}")
+            print(f"detector:  {'on' if faces.available() else 'off - ' + (faces.unavailable_reason() or 'unknown')}")
             return 0
 
         # The same two batches and the same grouping the server runs at start
