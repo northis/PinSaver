@@ -150,7 +150,9 @@ def enqueue_faces(conn: sqlite3.Connection) -> int:
     Queue every image that has no faces stored, and return how many were queued.
 
     `detect` runs inside the describe job, so a file that was described before faces were
-    switched on has tags but no faces and is never picked up by the batch.
+    switched on has tags but no faces and is never picked up by the batch. An image with no
+    face on it leaves no row either, so it is queued again on every start: that is one cheap
+    no-op scan per face-free picture, and it is what keeps a missed one from staying missed.
     """
     conn.execute("DELETE FROM jobs WHERE kind = 'faces' AND file_id IN (SELECT file_id FROM face)")
     cursor = conn.execute(
@@ -162,8 +164,20 @@ def enqueue_faces(conn: sqlite3.Connection) -> int:
     return cursor.rowcount
 
 
+def pending_faces(conn: sqlite3.Connection) -> int:
+    """How many face scans are waiting."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE kind = 'faces'"
+    ).fetchone()[0]
+
+
 def run_one_face(conn: sqlite3.Connection) -> bool:
-    """Detect the faces of one queued image; nothing at all when the detector is off."""
+    """
+    Detect the faces of one queued image.
+
+    Returns True when a job was taken. With the detector off nothing is taken, so the scans
+    wait for a build that can do them instead of being dropped.
+    """
     if not faces.available():
         return False
 
@@ -346,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"described: {counts['described']} of {counts['images']} images")
             print(f"faces:     {counts['peopled']} images")
             print(f"queued:    {counts['queued']} ({counts['failing']} failed at least once)")
+            print(f"faces queued: {pending_faces(conn)}")
             print(f"vision:    {'configured' if vision.configured() else 'PINSAVER_VISION_API_KEY is empty'}")
             print(f"detector:  {'on' if faces.available() else 'off - ' + (faces.unavailable_reason() or 'unknown')}")
             return 0

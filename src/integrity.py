@@ -28,10 +28,12 @@ def check(conn: sqlite3.Connection, log=print) -> dict:
     Fill the gaps of the archive and say what was found.
 
     Returns the counts it acted on, so a start can print one line and a test can assert them.
+    A run without the detector still queues the face scans: they are what the archive is
+    missing, and the worker picks them up as soon as a build that can detect is running.
     """
     started = time.perf_counter()
     described = describe.enqueue_undescribed(conn)
-    peopled = describe.enqueue_faces(conn) if faces.available() else 0
+    peopled = describe.enqueue_faces(conn)
     grouped = 0
 
     clusterer = faces.Clusterer(conn)
@@ -39,15 +41,19 @@ def check(conn: sqlite3.Connection, log=print) -> dict:
         grouped = clusterer.assign_all()
         conn.commit()
 
+    waiting = describe.pending_faces(conn)
     result = {
         "queued_describe": described,
         "queued_faces": peopled,
+        "waiting_faces": waiting,
         "grouped": grouped,
         "seconds": round(time.perf_counter() - started, 1),
     }
+    detector = "on" if faces.available() else "off"
     log(
         "PinSaver: integrity check - "
-        f"{described} images to describe, {peopled} to scan for faces, "
-        f"{grouped} faces grouped ({result['seconds']} s)"
+        f"{described} images to describe, {peopled} to scan for faces "
+        f"({waiting} waiting, detector {detector}), {grouped} faces grouped "
+        f"({result['seconds']} s)"
     )
     return result

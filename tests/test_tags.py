@@ -406,6 +406,27 @@ def test_a_face_without_a_person_and_a_pin_without_faces_are_fixed(data_dir: Pat
     conn.close()
 
 
+def test_the_check_queues_face_scans_even_without_a_detector(data_dir: Path) -> None:
+    """A build without the detector must say what is missing, not report a clean archive."""
+    conn = open_db()
+    for index in range(3):
+        add_pin(conn, str(index), f"file-{index}")
+        image(data_dir, f"file-{index}")
+        tag(conn, f"file-{index}", scene="people")
+    face(conn, "file-0", 1, 0, 0)
+    conn.commit()
+
+    checks = integrity.check(conn, log=lambda line: None)
+
+    assert checks["queued_faces"] == 2
+    assert checks["waiting_faces"] == 2
+    assert describe.pending_faces(conn) == 2
+    # Nothing is taken from the queue while the detector cannot run
+    assert describe.run_one_face(conn) is False
+    assert describe.pending_faces(conn) == 2
+    conn.close()
+
+
 def test_api_returns_the_pin_and_its_neighbours(data_dir: Path, client) -> None:
     conn = open_db()
     add_pin(conn, "10", "file-10")

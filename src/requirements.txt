@@ -13,6 +13,10 @@ pillow-heif==1.8.1
 # Tags and "similar pins": the ranking compares cosine of small vectors, and fastembed is
 # the embedder memsave uses — it needs neither torch nor a second service. 0.9.1 is the
 # first release whose Pillow range reaches 12 (0.7.4 pins Pillow < 12). InsightFace (faces)
-# is host-only: see requirements-tools.txt.
+# comes from its sources in the Dockerfile, never from this file.
+# typing-extensions: fastapi/starlette/pydantic need it, and the face stack installs
+# with --no-deps (see faces.PACKAGES): a version below what they import breaks the
+# site with an ImportError, so it is pinned here, with the runtime, not with the faces.
+typing-extensions==4.16.0
 numpy==2.3.4
 fastembed==0.9.1
