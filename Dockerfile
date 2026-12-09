@@ -34,6 +34,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY src/faces.py /tmp/faces.py
 COPY tools/strip_onnx_graph.py /tmp/strip_onnx_graph.py
+COPY tools/mini_skimage_transform.py /tmp/mini_skimage_transform.py
 ARG INSIGHTFACE=0.7.3
 RUN packages=$(tr -d '\r' < /tmp/faces.py | grep -m1 'PACKAGES = "' \
         | sed -e 's/^PACKAGES = "//' | sed 's/"$//' | tr ' ' '\n') \
@@ -67,14 +68,14 @@ RUN site=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])"
     && sed -i \
         -e '/^import onnx$/d' \
         -e '/^from onnx import/d' \
-        -e '/^from skimage import transform as trans$/d' \
         -e '/^from albumentations/d' \
         -e '/^from \.inswapper import INSwapper$/d' \
         -e '/^from \.\.utils import download_onnx$/d' \
         "$site"/insightface/model_zoo/*.py "$site"/insightface/utils/*.py \
+    && python /tmp/mini_skimage_transform.py "$site/insightface" \
     && python /tmp/strip_onnx_graph.py "$site/insightface" \
     && python -c "from insightface.app.face_analysis import FaceAnalysis; import onnxruntime, cv2; print('faces ready', onnxruntime.__version__)" \
-    && rm -rf /tmp/insightface /tmp/faces.py /tmp/strip_onnx_graph.py
+    && rm -rf /tmp/insightface /tmp/faces.py /tmp/strip_onnx_graph.py /tmp/mini_skimage_transform.py
 
 COPY . .
 

@@ -14,8 +14,9 @@ testPages/
 # Host-side tooling and local artifacts: not needed inside the container.
 extension/
 tools/
-# ... except the one script the image runs while it installs the face detector.
+# ... except the two scripts the image runs while it installs the face detector.
 !tools/strip_onnx_graph.py
+!tools/mini_skimage_transform.py
 tests/
 deploy/
 src/requirements-tools.txt
