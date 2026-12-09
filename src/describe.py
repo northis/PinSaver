@@ -120,7 +120,10 @@ def _record_faces(conn: sqlite3.Connection, file_id: str, path: Path) -> int:
     """
     try:
         detected = faces.detect(path)
-    except Exception:
+    except Exception as error:
+        # The queue drops the job either way: say why, or a broken model looks like a
+        # picture with no people on it
+        print(f"PinSaver: faces failed for {file_id}: {error}", flush=True)
         return 0
 
     conn.execute("DELETE FROM face WHERE file_id = ?", (file_id,))
@@ -188,7 +191,15 @@ def run_one_face(conn: sqlite3.Connection) -> bool:
         return False
 
     path = image_path(row["file_id"])
-    if path is not None:
+    if path is None:
+        # Say it: a batch that scans nothing because the files are elsewhere looks like a
+        # batch of pictures with no people on them
+        print(
+            f"PinSaver: no image on disk for {row['file_id']} "
+            f"(looked in {get_originals_path()})",
+            flush=True,
+        )
+    else:
         _record_faces(conn, row["file_id"], path)
 
     # A file that is gone from disk leaves the queue too: it is not coming back by itself
@@ -289,13 +300,19 @@ def run_worker(conn: sqlite3.Connection, limit: int = 10) -> int:
     One poll of the background worker: describe, then scan for faces, `limit` of each.
 
     The two kinds share the queue and this one entry point, so the server, `--run` and the
-    tests all drive the same work in the same order.
+    tests all drive the same work in the same order: a saved pin is described before it is
+    scanned, and both before the next picture.
     """
     done = run_queue(conn, limit)
+    return done + run_faces(conn, limit)
+
+
+def run_faces(conn: sqlite3.Connection, limit: int) -> int:
+    """Scan at most `limit` queued images for faces and return how many were scanned."""
     scanned = 0
     while scanned < limit and run_one_face(conn):
         scanned += 1
-    return done + scanned
+    return scanned
 
 
 def status(conn: sqlite3.Connection) -> dict:
