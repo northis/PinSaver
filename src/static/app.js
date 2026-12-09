@@ -292,6 +292,10 @@ function createPinCard(pin, colWidth) {
 }
 
 function layoutPins() {
+    // The gallery is hidden while a pin page is open, and a hidden container measures 0: laying
+    // it out then packs every card into one column (see layoutGalleryWhenVisible).
+    if (!masonry.offsetParent) return;
+
     const newColCount = getColumnCount();
     const colWidth = getColumnWidth();
 
@@ -463,6 +467,18 @@ window.addEventListener('resize', () => {
         }
     }, 150);
 });
+
+// The gallery laid out for the width it has now: cards were packed while it was hidden, or
+// its width changed since they were placed. `layoutPins` skips a hidden gallery on purpose,
+// and an empty one - every pin loaded while the pin page hid it - is refilled here.
+function layoutGalleryWhenVisible() {
+    if (!masonry.offsetParent) return;
+    columns = getColumnCount();
+    columnHeights = new Array(columns).fill(0);
+    renderedCount = 0;
+    if (!masonry.querySelector('.pin-card')) layoutPins();
+    else fullRelayout();
+}
 
 // Header hide/show on scroll
 const header = document.querySelector('header');
@@ -1170,6 +1186,9 @@ function closePin() {
     carouselPin = null;
     pinPage.hidden = true;
     document.body.classList.remove('pin-open');
+    // The gallery was hidden while the pin was open, so its cards were never laid out for the
+    // width of the page: measure and pack them now that it is visible again
+    if (typeof layoutGalleryWhenVisible === 'function') layoutGalleryWhenVisible();
 }
 
 function showGallery() {
@@ -1529,6 +1548,11 @@ async function renderPinPage(pinId) {
     // The first page fits in the window: the reader is already at the end of the flow
     if (similarHasMore && similarSentinel.getBoundingClientRect().top < window.innerHeight + 500) {
         await loadSimilarPage();
+    }
+    // Say it in the console too: a blank area with a heading is otherwise silent about why
+    if (!lastSimilar.length) {
+        console.warn('PinSaver: no similar pins returned for', pinId,
+                     '— check /api/pins/<pin_id>/similar');
     }
 }
 
