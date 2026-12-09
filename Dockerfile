@@ -35,9 +35,9 @@ RUN apt-get update \
 COPY src/faces.py /tmp/faces.py
 ARG INSIGHTFACE=0.7.3
 RUN packages=$(tr -d '\r' < /tmp/faces.py | grep -m1 '^PACKAGES = "') \
-    && printf '%s\n' "$packages" | cut -c13- | sed 's/"$//' > /tmp/packages.txt \
-    && echo "face packages: [$(cat /tmp/packages.txt)]" \
-    && ! echo "$packages" | grep -q insightface \
+    && printf '%s\n' "$packages" | cut -c13- | sed 's/"$//' | tr ' ' '\n' > /tmp/packages.txt \
+    && echo "face packages: [$(tr '\n' ' ' < /tmp/packages.txt)]" \
+    && ! grep -q insightface /tmp/packages.txt \
     && python -m pip install --no-deps --no-cache-dir -r /tmp/packages.txt
 RUN python -c "import urllib.request; urllib.request.urlretrieve('https://files.pythonhosted.org/packages/0b/8d/0f4af90999ca96cf8cb846eb5ae27c5ef5b390f9c090dd19e4fa76364c13/insightface-$INSIGHTFACE.tar.gz', '/tmp/insightface.tar.gz')" \
     && mkdir -p /tmp/insightface \
