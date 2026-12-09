@@ -72,6 +72,21 @@ def main() -> None:
         print(f"\nall images: download {download} ms, server {server} ms, "
               f"network+server {network} ms -> {verdict} is the cost")
 
+    similar = [item for record in records for item in record["page"].get("similar", [])]
+    if similar:
+        print("\nsimilar pins, the ranking by phase (median ms):")
+        phases: dict[str, list[float]] = {}
+        for item in similar:
+            for part in item["timing"].split(","):
+                name, _, value = part.strip().partition(";dur=")
+                try:
+                    phases.setdefault(name, []).append(float(value))
+                except ValueError:
+                    continue
+        for name, values in phases.items():
+            print(f"  {name:<8} {median(values):>8}")
+        print("  (`pin`/`faces`/`rows`/`score` are the ranking's steps, `lookup` the pin)")
+
 
 if __name__ == "__main__":
     main()

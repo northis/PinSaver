@@ -1327,6 +1327,8 @@ let lastSimilar = [];
 //: The pin page's own pagination: how many neighbours are loaded and how many there are.
 let similarHasMore = false;
 let similarLoading = false;
+//: What the server said about the ranking requests, for the profile below (`?perf=1`).
+let similarTimings = [];
 
 // ---- similar pins on the pin page ------------------------------------------------
 // The gallery's masonry again, with its card size and its gaps, laid out beside the picture:
@@ -1362,6 +1364,42 @@ function resetSimilar() {
     similarGallery.innerHTML = '';
     similarGallery.style.height = '0px';
     placeSimilarGallery();
+}
+
+// The cards to come: a few empty slots laid out like real ones, so the area is never blank
+// for the moment the ranking takes. They are replaced by the first page, whichever comes.
+let similarSkeletons = [];
+
+function showSimilarSkeletons(count = 6) {
+    hideSimilarSkeletons();
+    const colWidth = pinPageColumnWidth();
+    const startX = colWidth + GAP;
+    const free = Math.max(colWidth, pinPageWidth() - startX);
+    const columns = Math.max(1, Math.floor((free + GAP) / (colWidth + GAP)));
+    const heights = new Array(columns).fill(0);
+
+    for (let index = 0; index < count; index++) {
+        const slot = document.createElement('div');
+        slot.className = 'pin-card pin-card--loading';
+        slot.style.width = colWidth + 'px';
+        // Uneven heights: the placeholders read as a masonry, not as a table
+        const height = Math.round(colWidth * (0.9 + ((index * 37) % 50) / 100));
+        slot.style.height = height + 'px';
+        let column = 0;
+        for (let c = 1; c < columns; c++) {
+            if (heights[c] < heights[column]) column = c;
+        }
+        slot.style.transform = `translate(${column * (colWidth + GAP)}px, ${heights[column]}px)`;
+        heights[column] += height + GAP;
+        similarGallery.appendChild(slot);
+        similarSkeletons.push(slot);
+    }
+    similarGallery.style.height = Math.max(0, ...heights) + 'px';
+}
+
+function hideSimilarSkeletons() {
+    for (const slot of similarSkeletons) slot.remove();
+    similarSkeletons = [];
 }
 
 // The cards as they are on the page, in list order: re-placing them moves them, not rebuilds
@@ -1416,6 +1454,7 @@ function similarImageLoaded(card, index) {
 async function loadSimilarPage() {
     if (similarLoading || !similarHasMore || openPinId === null) return;
     similarLoading = true;
+    similarTitle.textContent = lastSimilar.length ? 'Similar — loading…' : 'Looking for similar pins…';
     const token = pinPageToken;
 
     let data;
@@ -1425,8 +1464,12 @@ async function loadSimilarPage() {
         );
         if (!response.ok) throw new Error(`similar ${response.status}`);
         data = await response.json();
+        // The server says where the time went (X-Similar-Timing); keep it for the profile
+        const timing = response.headers.get('X-Similar-Timing');
+        if (timing) similarTimings.push({ url: response.url, timing });
     } catch (error) {
         similarHasMore = false;
+        hideSimilarSkeletons();
         return;
     } finally {
         similarLoading = false;
@@ -1434,6 +1477,7 @@ async function loadSimilarPage() {
     // Another pin was opened meanwhile, or this one was closed
     if (token !== pinPageToken) return;
 
+    hideSimilarSkeletons();
     const items = data.similar;
     similarHasMore = data.has_more;
     const firstIndex = lastSimilar.length;
@@ -1484,8 +1528,9 @@ async function renderPinPage(pinId) {
 
     // The picture's own size is known before the call returns, so it is laid out at the column's
     // width at once: without it the browser paints it at its full resolution for as long as the
-    // request takes
+    // request takes. The slots for the similar cards come with it: the ranking takes a moment.
     resetSimilar();
+    showSimilarSkeletons();
 
     let data;
     try {
@@ -1640,6 +1685,8 @@ function perfSnapshot() {
         view: `${window.innerWidth}x${window.innerHeight}`,
         dpr: window.devicePixelRatio,
         pins: allPins.length,
+        // The server's own phases of each ranking request: which part of "similar" costs
+        similar: similarTimings.slice(),
         resources
     };
 }
@@ -1647,10 +1694,13 @@ function perfSnapshot() {
 // Sent once after the first screen and again on the way out, only when more resources have
 // been fetched since: scrolling a long gallery would otherwise go unrecorded.
 let perfSentSize = 0;
+let perfSentSimilar = 0;
 function sendPerfSnapshot() {
     const snapshot = perfSnapshot();
-    if (perfSentSize === snapshot.resources.length) return;
+    if (perfSentSize === snapshot.resources.length
+        && perfSentSimilar === snapshot.similar.length) return;
     perfSentSize = snapshot.resources.length;
+    perfSentSimilar = snapshot.similar.length;
     console.log('[perf]', snapshot);
     // keepalive: the second send happens while the page is going away
     fetch('/api/perf', {

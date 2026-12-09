@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 
 import numpy as np
 
@@ -120,15 +121,18 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
     on the pin, and the card says why it is there (`why`). Only an image nothing can be said
     about - no tags and no face - is left out.
     """
+    marks = [("start", time.perf_counter())]
     source = conn.execute("SELECT * FROM pin_tags WHERE file_id = ?", (file_id,)).fetchone()
     tags = tags_for(conn, file_id)
     vector = embedder.from_bytes(source["embedding"]) if source else None
+    marks.append(("pin", time.perf_counter()))
 
     face_scores = _best_match(
         _by_file(conn, "SELECT file_id, vector FROM face WHERE file_id = ?", (file_id,))
         .get(file_id, []),
         _by_file(conn, "SELECT file_id, vector FROM face WHERE file_id != ?", (file_id,)),
     )
+    marks.append(("faces", time.perf_counter()))
 
     rows = conn.execute(
         """
@@ -141,6 +145,7 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
         """,
         (file_id,),
     ).fetchall()
+    marks.append(("rows", time.perf_counter()))
 
     scored = []
     for row in rows:
@@ -170,6 +175,7 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
     # Best score first; equal scores keep the id order the query returned, so two requests,
     # and two pages of one list, never reshuffle the same archive
     scored.sort(key=lambda item: item[0], reverse=True)
+    marks.append(("score", time.perf_counter()))
 
     result = []
     for value, candidate, why in scored:
@@ -199,12 +205,39 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
             "tags": tags_for(conn, candidate),
         })
 
+    _last_timings.update(_phases(marks))
     return result
+
+
+def _phases(marks: list[tuple[str, float]]) -> dict[str, float]:
+    """The gaps between two marks, in milliseconds, named after the phase they end."""
+    return {
+        name: round((stamp - previous) * 1000, 2)
+        for (_, previous), (name, stamp) in zip(marks, marks[1:])
+    }
+
+
+def timings() -> dict[str, float]:
+    """
+    Where the last `ranked` call spent its time, in milliseconds, by phase.
+
+    The endpoint puts these in the `Server-Timing` header, so the browser's own profiling
+    shows which phase costs the request and not just how long the answer took.
+    """
+    return dict(_last_timings)
+
+
+_last_timings: dict[str, float] = {}
 
 
 def similar(
     conn: sqlite3.Connection, file_id: str, offset: int = 0, limit: int = 50
 ) -> tuple[int, list[dict]]:
     """One page of `ranked` and how many neighbours there are in all."""
+    started = time.perf_counter()
     order = ranked(conn, file_id)
-    return len(order), order[offset:offset + limit]
+    ranked_at = time.perf_counter()
+    page = order[offset:offset + limit]
+    marks = [("whole", started), ("rank", ranked_at), ("page", time.perf_counter())]
+    _last_timings.update(_phases(marks))
+    return len(order), page

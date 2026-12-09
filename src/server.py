@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
+    JSONResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
@@ -371,6 +372,7 @@ def get_pin(pin_id: str):
 @app.get("/api/pins/{pin_id}/similar")
 def get_similar_pins(
     pin_id: str,
+    response: Response,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
 ):
@@ -378,7 +380,9 @@ def get_similar_pins(
     One page of the pins closest to this one: the faces first, then the description.
 
     The ranking is computed per request and never stored (`similar.py`); it covers the whole
-    archive on every page, so the order cannot change while the pin page scrolls.
+    archive on every page, so the order cannot change while the pin page scrolls. Each phase
+    it goes through is reported in `Server-Timing`, next to the app's own total, so `?perf=1`
+    shows which one costs the request.
 
     Args:
         pin_id: the pin to find neighbours for.
@@ -387,28 +391,44 @@ def get_similar_pins(
 
     Returns:
         Dictionary with the `similar` array, each entry carrying its own pin fields, its
-        image URL, a `score`, how alike the faces are (`face_match`, `person_match`), and
-        `total`/`has_more` for the next page.
+        image URL, a `score`, why it matched (`why`), and `total`/`has_more` for the next page.
 
     Raises:
         HTTPException: 404 when there is no such pin.
     """
+    started = time.perf_counter()
     conn = get_db_connection()
     try:
         file_id = similar.file_id_for(conn, pin_id)
         if file_id is None:
             raise HTTPException(status_code=404, detail=f"Pin {pin_id} not found")
+        lookup = time.perf_counter() - started
 
         total, items = similar.similar(conn, file_id, offset, limit)
-        return {
+        body = {
             "pin_id": pin_id,
             "similar": items,
             "total": total,
             "offset": offset,
             "has_more": offset + len(items) < total,
         }
+        response.headers["X-Similar-Timing"] = _timing_header(lookup)
+        return body
     finally:
         conn.close()
+
+
+def _timing_header(lookup: float) -> str:
+    """
+    The phases of the last ranking, as a `Server-Timing` value, in milliseconds.
+
+    A response built here keeps its headers: the app's own total comes from the middleware,
+    which sets the header on a plain response and would replace it on one of those.
+    """
+    phases = {"lookup": round(lookup * 1000, 1), **similar.timings()}
+    return ", ".join(
+        f"{name};dur={value}" for name, value in phases.items() if name != "whole"
+    )
 
 
 @app.post("/api/pins")
