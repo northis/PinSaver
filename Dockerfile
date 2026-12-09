@@ -35,7 +35,7 @@ RUN apt-get update \
 COPY src/faces.py /tmp/faces.py
 ARG INSIGHTFACE=0.7.3
 RUN packages=$(tr -d '\r' < /tmp/faces.py | grep -m1 '^PACKAGES = "') \
-    && echo "${packages#PACKAGES = \"" | sed 's/"$//' > /tmp/packages.txt \
+    && printf '%s\n' "$packages" | cut -c13- | sed 's/"$//' > /tmp/packages.txt \
     && echo "face packages: [$(cat /tmp/packages.txt)]" \
     && ! echo "$packages" | grep -q insightface \
     && python -m pip install --no-deps --no-cache-dir -r /tmp/packages.txt
