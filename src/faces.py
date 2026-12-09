@@ -25,8 +25,12 @@ SAME_PERSON = 0.6
 #: What a host running `describe.py` needs on top of requirements.txt, minus insightface
 #: itself: that one builds a Cython extension for its 3D module and wants a C++ compiler, so a
 #: host installs it by hand the way the Dockerfile does (sources, extension dropped).
-PACKAGES = "onnxruntime==1.23.2 opencv-python-headless==4.12.0.88 onnx==1.19.1"
-#: The library's version, for the sources the Dockerfile and a host copy in unreleased.
+#: `onnx` is here for `insightface/__init__.py`, which imports its model zoo whatever
+#: `FaceAnalysis` needs; the rest is what onnx itself needs beside numpy, which the runtime
+#: already pins. Everything is installed with `--no-deps`, so within one string they go:
+#: the Dockerfile reads this line as text, and a line that wraps is not readable.
+PACKAGES = "onnxruntime==1.23.2 opencv-python-headless==4.12.0.88 onnx==1.19.1 protobuf==6.31.1 ml-dtypes==0.5.4 typing-extensions==4.15.0"
+#: The library's version, for the sources the Dockerfile and a host copy in unbuilt.
 INSIGHTFACE = "insightface==0.7.3"
 
 _app = None
