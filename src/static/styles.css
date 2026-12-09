@@ -394,19 +394,23 @@ body.pin-open .container {
 }
 
 .pin-layout {
-    display: grid;
-    grid-template-columns: minmax(280px, 420px) 1fr;
-    gap: 0 16px;
-    align-items: start;
+    /* The row of similar cards is absolute (app.js positions every card) and starts right of
+       the picture; the picture and the heading keep the flow and are wrapped around it by
+       reserving the picture's height in --beside. It must be a block of its own width: all
+       its children are absolute or sized by app.js, so without this its clientWidth would
+       be 0 and every column would be computed from nothing. */
+    display: flow-root;
+    position: relative;
+    width: 100%;
 }
 
 .pin-main {
-    grid-column: 1;
+    position: relative;
+    margin-bottom: 16px;
     background: white;
     border-radius: 16px;
     overflow: hidden;
     box-shadow: 0 1px 4px rgba(0,0,0,0.1);
-    margin-bottom: 16px;
 }
 
 .pin-main-image {
@@ -433,31 +437,22 @@ body.pin-open .container {
 }
 
 .pin-similar-title {
-    grid-column: 2;
-    margin: 0 0 12px;
+    position: relative;
+    width: calc(100% - var(--beside, 0px) - 16px);
+    margin-left: calc(var(--beside, 0px) + 16px);
+    margin-bottom: 12px;
     font-size: 16px;
     font-weight: 600;
     color: #333;
 }
 
-/* Positioned by app.js, like the main gallery: a card goes into whichever column is shortest */
+/* The row of cards: absolute, right of the picture's column, as wide as the page lets it.
+   Every card is placed by app.js, exactly like the main gallery. */
 .pin-masonry {
-    grid-column: 2;
-    position: relative;
-    width: 100%;
-}
-
-/* One column: the picture on top, everything else under it */
-@media (max-width: 720px) {
-    .pin-layout {
-        grid-template-columns: 1fr;
-    }
-
-    .pin-main,
-    .pin-similar-title,
-    .pin-masonry {
-        grid-column: 1;
-    }
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
 }
 
 /* Modal styles */

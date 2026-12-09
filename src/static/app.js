@@ -36,6 +36,11 @@ function getColumnWidth() {
     return (containerWidth - (cols - 1) * GAP) / cols;
 }
 
+//: Width of one card in `containerWidth` split into `cols`, never narrower than a gallery card.
+function getColumnWidthFor(containerWidth, cols) {
+    return Math.max(MIN_COL_WIDTH, (containerWidth - (cols - 1) * GAP) / cols);
+}
+
 function formatDate(timestamp) {
     if (!timestamp) return '';
     const date = new Date(timestamp * 1000);
@@ -1051,6 +1056,7 @@ if (saveFileInput) {
 // flowing to its right and below. The address changes with history.pushState, so Back returns
 // to the gallery with its own sort, and a reload of a pin link opens the same pin.
 const pinPage = document.getElementById('pinPage');
+const pinLayout = document.querySelector('.pin-layout');
 const pinMain = document.getElementById('pinMain');
 const pinTags = document.getElementById('pinTags');
 const similarTitle = document.getElementById('similarTitle');
@@ -1262,32 +1268,52 @@ function currentSimilar() {
 }
 
 // ---- similar pins on the pin page ------------------------------------------------
-// The same masonry as the gallery, one column narrower: the picture owns the first column,
-// so its cards fill the columns right of it and drop under it once they run past its bottom.
-// The column width is the gallery's and every card is measured in its final width right
-// away, so the layout does not wait for the pictures to load.
-function similarCardWidth() {
-    return (similarGallery.clientWidth - GAP * (similarColumns - 1)) / similarColumns;
+// The gallery's masonry again, with its card size and its gaps, laid out beside the picture:
+// the cards fill the columns to the right of it and, once the last row of whole cards ends
+// above the picture's bottom, the remaining ones wrap under it. The page then flows around
+// the picture, so nothing overlaps the pin.
+//
+// The widths are measured on this page, never on the gallery: the gallery is hidden while a
+// pin is open (`display: none`), so its own measurements come back as 0.
+let similarHeight = 0;
+
+//: The pin page's inner width: the layout box, already inside the page's padding.
+function pinPageWidth() {
+    return pinLayout.clientWidth;
+}
+
+// The gallery's own column rule, applied to this page: how many cards of the gallery's
+// smallest width fit, and how wide each one then is.
+function pinPageColumnWidth() {
+    const width = pinPageWidth();
+    const columns = Math.max(2, Math.floor((width + GAP) / (MIN_COL_WIDTH + GAP)));
+    return (width - (columns - 1) * GAP) / columns;
+}
+
+// The picture's height holds its place in the flow, and the cards start right of its column.
+function placeSimilarGallery() {
+    similarGallery.style.left = pinPageColumnWidth() + GAP + 'px';
+    pinLayout.style.setProperty('--beside', (pinMain.offsetTop + pinMain.offsetHeight) + 'px');
 }
 
 function resetSimilar() {
-    similarColumns = Math.max(1, getColumnCount() - 1);
-
-    // The picture keeps the gallery's column width; the masonry takes the rest of the row.
-    // The cards then follow the width that is actually there, never one guessed from the
-    // gallery: the pin page has its own padding and its own column count.
-    pinMain.style.width = getColumnWidth() + 'px';
-
-    similarHeights = new Array(similarColumns).fill(0);
+    pinMain.style.width = pinPageColumnWidth() + 'px';
     similarGallery.innerHTML = '';
     similarGallery.style.height = '0px';
+    placeSimilarGallery();
 }
 
 function layoutSimilar(items) {
-    const colWidth = similarGallery.clientWidth
-        ? similarCardWidth()
-        : Math.max(MIN_COL_WIDTH, getColumnWidth());
-    similarHeights = new Array(similarColumns).fill(0);
+    const colWidth = pinPageColumnWidth();
+    // The space right of the picture's column, how many whole cards fit in it, and where they start
+    const startX = colWidth + GAP;
+    const free = Math.max(colWidth, pinPageWidth() - startX);
+    const columns = Math.max(1, Math.floor((free + GAP) / (colWidth + GAP)));
+    pinMain.style.width = colWidth + 'px';
+    similarGallery.style.left = startX + 'px';
+    pinLayout.style.setProperty('--beside', (pinMain.offsetTop + pinMain.offsetHeight) + 'px');
+
+    const heights = new Array(columns).fill(0);
     similarGallery.innerHTML = '';
 
     const fragment = document.createDocumentFragment();
@@ -1302,7 +1328,7 @@ function layoutSimilar(items) {
     similarGallery.appendChild(fragment);
 
     // One batched read of every card height, then one batched write of every position
-    const heights = cards.map(card => {
+    const cardHeights = cards.map(card => {
         const image = card.querySelector('img');
         const photoHeight = image.naturalWidth
             ? image.naturalHeight * (colWidth / image.naturalWidth)
@@ -1312,16 +1338,17 @@ function layoutSimilar(items) {
 
     cards.forEach((card, i) => {
         let column = 0;
-        for (let c = 1; c < similarColumns; c++) {
-            if (similarHeights[c] < similarHeights[column]) column = c;
+        for (let c = 1; c < columns; c++) {
+            if (heights[c] < heights[column]) column = c;
         }
-        card.style.transform = `translate(${column * (colWidth + GAP)}px, ${similarHeights[column]}px)`;
+        card.style.transform = `translate(${column * (colWidth + GAP)}px, ${heights[column]}px)`;
         card.style.transition = 'opacity 0.3s ease';
         card.style.opacity = '1';
-        similarHeights[column] += heights[i] + GAP;
+        heights[column] += cardHeights[i] + GAP;
     });
 
-    similarGallery.style.height = Math.max(0, ...similarHeights) + 'px';
+    similarHeight = Math.max(0, ...heights);
+    similarGallery.style.height = similarHeight + 'px';
 }
 
 async function renderPinPage(pinId) {
