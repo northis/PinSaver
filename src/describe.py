@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import embedder
+import embeds
 import faces
 import vision
 from models import get_db_path, get_originals_path
@@ -110,12 +111,17 @@ def describe_file(conn: sqlite3.Connection, file_id: str) -> None:
     conn.commit()
 
 
-def _record_faces(conn: sqlite3.Connection, file_id: str, path: Path) -> None:
-    """Detect and store the faces of one image; a failed model must not stop that."""
+def _record_faces(conn: sqlite3.Connection, file_id: str, path: Path) -> int:
+    """
+    Detect, store and group the faces of one image; a failed model must not stop that.
+
+    Returns how many were found. The groups come from `faces.Clusterer` when the archive's
+    people still fit in memory, and the next start's integrity check groups everything else.
+    """
     try:
         detected = faces.detect(path)
     except Exception:
-        return
+        return 0
 
     conn.execute("DELETE FROM face WHERE file_id = ?", (file_id,))
     for face in detected:
@@ -123,7 +129,20 @@ def _record_faces(conn: sqlite3.Connection, file_id: str, path: Path) -> None:
             "INSERT INTO face (file_id, box, vector) VALUES (?, ?, ?)",
             (file_id, face["box"], face["vector"]),
         )
+
+    clusterer = faces.Clusterer(conn)
+    if detected and clusterer.soft_available():
+        clusterer.reload()
+        for row in conn.execute(
+            "SELECT id, vector FROM face WHERE file_id = ?", (file_id,)
+        ):
+            conn.execute(
+                "INSERT OR REPLACE INTO face_person (face_id, person_id) VALUES (?, ?)",
+                (row["id"], clusterer.person_for(embeds.from_bytes(row["vector"]))),
+            )
+
     conn.commit()
+    return len(detected)
 
 
 def enqueue_faces(conn: sqlite3.Connection) -> int:
@@ -202,9 +221,9 @@ def enqueue_undescribed(conn: sqlite3.Connection) -> int:
 
 
 def pending(conn: sqlite3.Connection) -> int:
-    """How many jobs are still waiting."""
+    """How many describe jobs are still waiting."""
     return conn.execute(
-        "SELECT COUNT(*) FROM jobs WHERE attempts < ?", (MAX_ATTEMPTS,)
+        "SELECT COUNT(*) FROM jobs WHERE kind = 'describe' AND attempts < ?", (MAX_ATTEMPTS,)
     ).fetchone()[0]
 
 
@@ -218,7 +237,7 @@ def run_one(conn: sqlite3.Connection) -> bool:
     row = conn.execute(
         """
         SELECT id, file_id, attempts FROM jobs
-        WHERE attempts < ? AND run_after <= ?
+        WHERE kind = 'describe' AND attempts < ? AND run_after <= ?
         ORDER BY id LIMIT 1
         """,
         (MAX_ATTEMPTS, int(time.time())),
@@ -249,6 +268,20 @@ def run_queue(conn: sqlite3.Connection, limit: int = 1_000_000) -> int:
     while done < limit and run_one(conn):
         done += 1
     return done
+
+
+def run_worker(conn: sqlite3.Connection, limit: int = 10) -> int:
+    """
+    One poll of the background worker: describe, then scan for faces, `limit` of each.
+
+    The two kinds share the queue and this one entry point, so the server, `--run` and the
+    tests all drive the same work in the same order.
+    """
+    done = run_queue(conn, limit)
+    scanned = 0
+    while scanned < limit and run_one_face(conn):
+        scanned += 1
+    return done + scanned
 
 
 def status(conn: sqlite3.Connection) -> dict:
@@ -285,41 +318,6 @@ def load_env() -> None:
     load_dotenv(REPO_ROOT / ".env")
 
 
-def _load_face_models():
-    """The detector, or the reason it is not there: grouping faces needs it loaded."""
-    if not faces.available():
-        raise SystemExit("faces are off: set PINSAVER_FACES=1 and install src/requirements-tools.txt")
-
-
-def _tag_faces(args) -> int:
-    """
-    `--faces`: find and group faces on this host.
-
-    The container has no detector, and face detection runs inside the describe job, so a file
-    described by the container has tags and no faces. This host does that half.
-    """
-    conn = open_connection()
-    try:
-        if args.status:
-            counts = status(conn)
-            print(f"faces:     {counts['peopled']} of {counts['images']} images")
-            return 0
-
-        _load_face_models()
-        print(f"queued {enqueue_faces(conn)} images without faces; Ctrl+C leaves the rest queued")
-        done = 0
-        try:
-            while run_one_face(conn):
-                done += 1
-        except KeyboardInterrupt:
-            return 130
-
-        print(f"scanned {done} images, grouped {faces.assign_person(conn)} faces by person")
-    finally:
-        conn.close()
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     """
     `python src/describe.py` — the batch over the whole archive.
@@ -334,14 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="work the queue here, not on the server")
     parser.add_argument("--status", action="store_true", help="show what is tagged and what waits")
     parser.add_argument("--retry", action="store_true", help="let given-up files be tried again")
-    parser.add_argument(
-        "--faces", action="store_true",
-        help="find the faces of every image without them, on this host (needs PINSAVER_FACES=1)",
-    )
     args = parser.parse_args(argv)
-
-    if args.faces:
-        return _tag_faces(args)
 
     conn = open_connection()
     try:
@@ -359,12 +350,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"detector:  {'on' if faces.available() else 'off (set PINSAVER_FACES=1)'}")
             return 0
 
-        print(f"queued {enqueue_undescribed(conn)} images; the server describes them in the background")
+        # The same two batches and the same grouping the server runs at start
+        print(f"queued {enqueue_undescribed(conn)} images and {enqueue_faces(conn)} face scans;"
+              " the server works them off in the background")
 
         if args.run:
             print("describing here; Ctrl+C leaves the rest queued")
             try:
                 print(f"described {run_queue(conn)} images")
+                scanned = 0
+                while run_one_face(conn):
+                    scanned += 1
+                print(f"scanned {scanned} images for faces")
+                print(f"grouped {faces.Clusterer(conn).assign_all()} faces by person")
+                conn.commit()
             except KeyboardInterrupt:
                 return 130
     finally:

@@ -16,6 +16,7 @@ import pytest
 import describe
 import embedder
 import faces
+import integrity
 import models
 import similar
 import vision
@@ -336,7 +337,7 @@ def test_a_pin_without_tags_still_gets_its_face_matches(data_dir: Path) -> None:
 
 
 def test_faces_are_grouped_by_person(data_dir: Path) -> None:
-    """The same face twice is one person; another face is another person."""
+    """The same face twice is one person, another face is another person, even in a group."""
     conn = open_db()
     for index in range(3):
         add_pin(conn, str(index), f"file-{index}")
@@ -347,21 +348,61 @@ def test_faces_are_grouped_by_person(data_dir: Path) -> None:
     face(conn, "file-1", 0.97, 0.2, 0)
     face(conn, "file-2", 0, 0, 1)
 
-    assert faces.assign_person(conn) == 4
-    # Two faces of one person on the first picture, one of them on the second, and a stranger
-    assert conn.execute("SELECT COUNT(DISTINCT person_id) FROM face_person").fetchone()[0] == 3
-    my_faces = conn.execute(
-        "SELECT COUNT(*) FROM face_person WHERE person_id = ("
-        "  SELECT person_id FROM face_person ORDER BY face_id LIMIT 1)"
-    ).fetchone()[0]
-    assert my_faces == 2
-    assert conn.execute(
-        "SELECT COUNT(DISTINCT person_id) FROM face_person WHERE face_id IN ("
-        "  SELECT id FROM face WHERE file_id IN ('file-0', 'file-1'))"
-    ).fetchone()[0] == 2
+    clusterer = faces.Clusterer(conn)
+    assert clusterer.assign_all() == 4
+    conn.commit()
 
-    # A second run has nothing left to group
-    assert faces.assign_person(conn) == 0
+    # The stranger is alone; the two faces of the first person are one person
+    assert conn.execute("SELECT COUNT(DISTINCT person_id) FROM face_person").fetchone()[0] == 3
+    assert conn.execute(
+        "SELECT COUNT(DISTINCT person_id) FROM face_person WHERE face_id IN "
+        "(SELECT id FROM face WHERE file_id IN ('file-0', 'file-1'))"
+    ).fetchone()[0] == 2
+    assert not faces.Clusterer(conn).needs_grouping()
+
+
+def test_the_same_person_first_in_the_ranking_after_grouping(data_dir: Path) -> None:
+    """A redraw of the person (same face, other style) outranks a stranger in the same room."""
+    conn = open_db()
+    for index in range(3):
+        add_pin(conn, str(index), f"file-{index}")
+        image(data_dir, f"file-{index}")
+    tag(conn, "file-0", scene="people", tags='["anime", "bedroom"]')
+    tag(conn, "file-1", scene="people", tags='["photo", "street"]')
+    tag(conn, "file-2", scene="people", tags='["anime", "bedroom"]')
+
+    face(conn, "file-0", 1, 0, 0)
+    face(conn, "file-1", 0.95, 0.3, 0)
+    face(conn, "file-2", 0, 1, 0)
+
+    faces.Clusterer(conn).assign_all()
+    conn.commit()
+
+    _, result = similar.similar(conn, "file-0")
+    assert [item["file_id"] for item in result][0] == "file-1"
+    assert result[0]["person_match"] is True
+    conn.close()
+
+
+def test_a_face_without_a_person_and_a_pin_without_faces_are_fixed(data_dir: Path) -> None:
+    """The start-up check queues what the models missed and groups what grouping missed."""
+    conn = open_db()
+    for index in range(2):
+        add_pin(conn, str(index), f"file-{index}")
+        image(data_dir, f"file-{index}")
+    tag(conn, "file-0", scene="people")
+    face(conn, "file-0", 1, 0, 0)
+    face(conn, "file-1", 0.97, 0.2, 0)
+    conn.commit()
+
+    checks = integrity.check(conn, log=lambda line: None)
+
+    assert checks["grouped"] == 2
+    assert conn.execute("SELECT COUNT(DISTINCT person_id) FROM face_person").fetchone()[0] == 1
+    # The undescribed image is queued for a description
+    assert conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE kind = 'describe' AND file_id = 'file-1'"
+    ).fetchone()[0] == 1
     conn.close()
 
 

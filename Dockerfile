@@ -23,6 +23,19 @@ COPY src/requirements.txt ./
 RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt
 
+# Faces (src/faces.py): detected in the same pass that describes a saved pin, so the
+# detector lives in the image. InsightFace ships as an sdist that declares its dependencies
+# itself, and pip cannot resolve them on the image's Python, so the three it needs at run
+# time are installed with --no-deps and the summary from src/faces.py. The models are not
+# baked in: they download into the archive's models/ on the first save.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+COPY src/faces.py /tmp/faces.py
+RUN python -m pip install --no-deps $(python -c "import sys; sys.path.insert(0, '/tmp'); import faces; print(faces.PACKAGES)") \
+    && python -c "import insightface, onnxruntime, cv2; print('faces ready', onnxruntime.__version__)" \
+    && rm /tmp/faces.py
+
 COPY . .
 
 # Build metadata: declared after the dependency layer so a new commit does not invalidate

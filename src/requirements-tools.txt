@@ -4,8 +4,6 @@ beautifulsoup4==4.12.3
 lxml==6.0.2
 Pillow==13.0.0
 playwright==1.40.0
-# Face recognition for "similar pins" (src/faces.py), off unless PINSAVER_FACES=1: the models
-# are a few hundred megabytes, so they stay on the host that tags the archive.
-insightface==0.7.3
-onnxruntime==1.23.2
-opencv-python-headless==4.12.0.88
+# Face recognition for "similar pins" (src/faces.py) is runtime now: src/requirements.txt
+# installs it in the image (with --no-deps, see the Dockerfile), and a host that wants to run
+# the same code needs the same three packages. Nothing here installs them.

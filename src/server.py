@@ -30,6 +30,7 @@ import backup
 import describe
 import faces
 import images
+import integrity
 import similar
 from archive import AddPinError, add_pin_from_url, add_web_image, add_web_image_bytes
 from buildinfo import build_info
@@ -1100,17 +1101,20 @@ def start_tag_worker() -> None:
     if os.getenv("PINSAVER_JOBS", "1") == "0":
         return
 
-    # InsightFace is not in the image and the model is hundreds of megabytes: a container that
-    # cannot detect a face must not try on every saved pin
+    # A switch that cannot work here is said once, at start, not on every saved pin
     if faces.enabled() and not faces.available():
-        print("PinSaver: PINSAVER_FACES=1 but InsightFace is not installed; faces are off", flush=True)
+        print(
+            "PinSaver: PINSAVER_FACES=1 but the detector did not load; faces are off "
+            f"(needs `pip install --no-deps {faces.PACKAGES}`)",
+            flush=True,
+        )
 
     threading.Thread(target=_tag_worker_loop, name="tag-worker", daemon=True).start()
 
 
 def _tag_worker_loop() -> None:
     """
-    Describe queued images until the process stops.
+    Describe and scan queued images until the process stops.
 
     A locked or missing database must not kill the worker, so every failure only means the
     next poll finds nothing; a file that keeps failing is given up by `describe.run_one`.
@@ -1119,7 +1123,7 @@ def _tag_worker_loop() -> None:
         try:
             conn = describe.open_connection()
             try:
-                worked = describe.run_queue(conn, limit=10)
+                worked = describe.run_worker(conn, limit=10)
             finally:
                 conn.close()
         except Exception:
@@ -1152,6 +1156,17 @@ def run_servers() -> None:
     # The database of a working copy predates this release: the migration (the new
     # `source_url` column) has to run before the first request reads a pin.
     init_db()
+
+    # Before the first request: a pin the models never saw is queued, faces get their people.
+    # It reads the tables only, so a broken archive cannot keep the site from starting.
+    try:
+        conn = describe.open_connection()
+        try:
+            integrity.check(conn)
+        finally:
+            conn.close()
+    except Exception as error:
+        print(f"PinSaver: integrity check failed: {error}", flush=True)
 
     # Tags and faces are filled in the background, so saving a pin never waits for a model
     start_tag_worker()

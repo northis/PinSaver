@@ -5,8 +5,9 @@ A model is optional. Without `PINSAVER_FACES=1` (or without the packages it need
 function here is a no-op and the rest of the feature keeps working: nothing is ever detected,
 and the ranking simply has no person to match on.
 
-`detect` runs at save time. `assign_person` runs once after a batch (`describe.py --faces`),
-because grouping 10 000 faces is a job of its own, not something a saved pin waits for.
+`detect` runs at save time, in the same pass that describes the image. The grouping is not
+done per save: `add_faces` appends a picture's faces to the people already stored, and
+`Clusterer` re-groups the whole archive when the integrity check at start asks it to.
 """
 from __future__ import annotations
 
@@ -21,6 +22,10 @@ from models import get_base_path
 #: buffalo_l; a lower one merges different people, a higher one splits the same face.
 SAME_PERSON = 0.6
 
+#: InsightFace's own package is a source distribution, so the image installs it with `--no-deps`
+#: and these are the parts it needs at run time (the rest is training and plotting code).
+PACKAGES = "insightface==0.7.3 onnxruntime==1.23.2 opencv-python-headless==4.12.0.88"
+
 _app = None
 _app_failed = False
 
@@ -34,8 +39,7 @@ def available() -> bool:
     """
     True when the detector can be loaded here.
 
-    The packages are host-only (`requirements-tools.txt`), so the container answers False. The
-    models download on first use, which is why a load is only attempted when `enabled()`.
+    The model downloads on first use, which is why a load is only attempted when `enabled()`.
     """
     return enabled() and _app_instance() is not None
 
@@ -57,8 +61,8 @@ def _app_instance():
         _app = FaceAnalysis(
             name="buffalo_l",
             allowed_modules=["detection", "recognition"],
-            # InsightFace unpacks its models next to the code; they belong with the archive,
-            # beside the embedder's.
+            # The models belong with the archive, beside the embedder's, and not in the image:
+            # /data is the mount, so a restart does not download them again
             root=str(get_base_path() / "models"),
         )
         _app.prepare(ctx_id=-1, det_size=(640, 640))
@@ -100,55 +104,83 @@ def same_person(one: np.ndarray, other: np.ndarray) -> bool:
     return float(one @ other) >= SAME_PERSON
 
 
-def assign_person(conn) -> int:
+class Clusterer:
     """
-    Group every stored face by person and write the groups to `face_person`.
+    The people of the archive, kept as one anchor per person for the run.
 
-    Each face joins the person whose first face it matches, otherwise it starts a new person:
-    comparing with one anchor per person keeps a loose match from chaining two people together
-    through pictures that sit between them. Faces already grouped are left alone.
-
-    Returns how many faces got a person.
+    An anchor is the first face of its person: a new face joins the person whose anchor it
+    matches, otherwise it starts one of its own. Comparing against an anchor and not against
+    the latest member keeps one loose match from chaining two people together.
     """
-    rows = conn.execute(
-        "SELECT id, vector FROM face "
-        "WHERE id NOT IN (SELECT face_id FROM face_person) ORDER BY id"
-    ).fetchall()
-    if not rows:
-        return 0
 
-    anchors = [
-        (embeds.from_bytes(row["vector"]), row["person_id"]) for row in conn.execute(
-            "SELECT p.person_id AS person_id, f.vector AS vector FROM face_person p "
-            "JOIN face f ON f.id = p.face_id WHERE p.face_id IN ("
-            "  SELECT MIN(face_id) FROM face_person GROUP BY person_id) ORDER BY p.face_id"
-        )
-    ]
+    def __init__(self, conn) -> None:
+        self.conn = conn
+        self.anchors: list[tuple[np.ndarray, int]] = []
+        self.next_person = conn.execute(
+            "SELECT COALESCE(MAX(person_id), 0) FROM face_person"
+        ).fetchone()[0]
 
-    next_person = conn.execute(
-        "SELECT COALESCE(MAX(person_id), 0) FROM face_person"
-    ).fetchone()[0]
-    assigned = 0
-    for row in rows:
-        vector = embeds.from_bytes(row["vector"])
-        person_id = None
-        best = SAME_PERSON
-        for anchor, known in anchors:
+    def reload(self) -> None:
+        """Start the run over from what the database holds (or from nothing)."""
+        self.anchors = [
+            (embeds.from_bytes(row["vector"]), row["person_id"]) for row in self.conn.execute(
+                "SELECT p.person_id AS person_id, f.vector AS vector FROM face_person p "
+                "JOIN face f ON f.id = p.face_id WHERE p.face_id IN ("
+                "  SELECT MIN(face_id) FROM face_person GROUP BY person_id) ORDER BY p.face_id"
+            )
+        ]
+        self.next_person = self.conn.execute(
+            "SELECT COALESCE(MAX(person_id), 0) FROM face_person"
+        ).fetchone()[0]
+
+    def soft_available(self) -> bool:
+        """True when a new picture's faces can be added without re-reading the archive."""
+        return len(self.anchors) <= 2_000
+
+    def person_for(self, vector: np.ndarray) -> int:
+        """The person this face belongs to, a new one when it matches no anchor."""
+        best, person_id = SAME_PERSON, None
+        for anchor, known in self.anchors:
             if len(anchor) != len(vector):
                 continue
             score = float(anchor @ vector)
             if score >= best:
                 best, person_id = score, known
         if person_id is None:
-            next_person += 1
-            person_id = next_person
-            anchors.append((vector, person_id))
+            self.next_person += 1
+            person_id = self.next_person
+            self.anchors.append((vector, person_id))
+        return person_id
 
-        conn.execute(
-            "INSERT OR REPLACE INTO face_person (face_id, person_id) VALUES (?, ?)",
-            (row["id"], person_id),
+    def assign_all(self) -> int:
+        """
+        Group the whole archive from scratch and write the groups to `face_person`.
+
+        Returns how many faces were grouped. A failed run leaves the table as it was: the rows
+        are written in one transaction after every face has a person.
+        """
+        rows = self.conn.execute("SELECT id, vector FROM face ORDER BY id").fetchall()
+        self.anchors, self.next_person = [], 0
+        groups = []
+        for row in rows:
+            groups.append((row["id"], self.person_for(embeds.from_bytes(row["vector"]))))
+            if len(groups) >= 5_000:
+                self._write(groups)
+                groups = []
+        self._write(groups)
+        return len(rows)
+
+    def _write(self, groups: list[tuple[int, int]]) -> None:
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO face_person (face_id, person_id) VALUES (?, ?)", groups
         )
-        assigned += 1
 
-    conn.commit()
-    return assigned
+    def needs_grouping(self) -> bool:
+        """True when some face has no person, or a person's face is gone (`face` was redone)."""
+        orphan = self.conn.execute(
+            "SELECT 1 FROM face WHERE id NOT IN (SELECT face_id FROM face_person) LIMIT 1"
+        ).fetchone()
+        stale = self.conn.execute(
+            "SELECT 1 FROM face_person WHERE face_id NOT IN (SELECT id FROM face) LIMIT 1"
+        ).fetchone()
+        return orphan is not None or stale is not None
