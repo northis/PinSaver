@@ -13,6 +13,8 @@ let renderedCount = 0;
 let imageHeights = new Map();
 let currentSort = 'newest';
 let showDeleted = false;
+//: Grows with every reset of the gallery, so a batch fetched for an earlier order is dropped
+let requestId = 0;
 
 // Footer height per card, measured once when the card enters the DOM: a pin saved from
 // another site shows its host as a pill, so the footer is not the old fixed 50px.
@@ -381,10 +383,14 @@ async function loadPins() {
     
     loading = true;
     loadingEl.style.display = 'block';
+    const request = requestId;
 
     try {
         const response = await fetch(`/api/pins?offset=${offset}&limit=${BATCH_SIZE}&sort=${currentSort}&deleted=${showDeleted}`);
         const data = await response.json();
+
+        // The order changed while this batch was in flight: it answers the old question
+        if (request !== requestId) return;
         
         totalPins = data.total;
         hasMore = data.has_more;
@@ -399,7 +405,8 @@ async function loadPins() {
     } catch (error) {
         console.error('Error loading pins:', error);
     } finally {
-        loading = false;
+        // An abandoned batch must not unlock the flag for the one that replaced it
+        if (request === requestId) loading = false;
         loadingEl.style.display = hasMore ? 'none' : 'none';
     }
 }
@@ -884,27 +891,35 @@ function resetGallery() {
     columnHeights = [];
     imageHeights.clear();
     masonry.innerHTML = '';
+    // A batch still in flight belongs to the old order (or to the old temporary directory in a
+    // test): if it lands after this reset it is appended to the new list. Abandon it.
+    requestId += 1;
+    loading = false;
 
     loadPins();
+}
+
+function syncSortButtons() {
+    document.querySelectorAll('.sort-btn:not(.deleted-btn)').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.sort === currentSort);
+    });
+    document.querySelector('.deleted-btn').classList.toggle('active', showDeleted);
 }
 
 function changeSort(newSort) {
     // Handle "deleted" as a filter toggle, not a sort
     if (newSort === 'deleted') {
         showDeleted = !showDeleted;
-        document.querySelector('.deleted-btn').classList.toggle('active', showDeleted);
     } else {
         if (newSort === currentSort && !showDeleted) return;
         currentSort = newSort;
         showDeleted = false;
-        
-        // Update button states
-        document.querySelectorAll('.sort-btn:not(.deleted-btn)').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.sort === newSort);
-        });
-        document.querySelector('.deleted-btn').classList.remove('active');
     }
-    
+
+    syncSortButtons();
+    // The order lives in the address, so Back returns to the previous view of the gallery
+    // and a copied link opens the same one
+    replaceGalleryUrl();
     resetGallery();
 }
 
@@ -1032,23 +1047,54 @@ if (saveFileInput) {
 }
 
 // ---- pin page ----------------------------------------------------------------
-// `/?pin=<pin_id>` opens one pin: the picture on the left, its similar images to the right
-// and below. The address changes with history.pushState, so Back returns to the gallery and
-// a reload of a pin link opens the same pin.
+// `/?pin=<pin_id>&sort=<order>` opens one pin: the picture on the left, its similar images
+// flowing to its right and below. The address changes with history.pushState, so Back returns
+// to the gallery with its own sort, and a reload of a pin link opens the same pin.
 const pinPage = document.getElementById('pinPage');
 const pinMain = document.getElementById('pinMain');
 const pinTags = document.getElementById('pinTags');
-const similarGrid = document.getElementById('similarGrid');
 const similarTitle = document.getElementById('similarTitle');
+const similarGallery = document.getElementById('similarGrid');
 
 let openPinId = null;
 //: What the gallery looked like when the pin page opened: restored on Back.
 let galleryScrollY = 0;
+//: The pin page was opened from this gallery: Back returns there instead of reloading it.
+let pinOpenedHere = false;
+
+//: Every sort the gallery offers; the pin page carries it so returning keeps the order.
+const SORTS = ['newest', 'oldest', 'top', 'random'];
+
+function sortFromUrl() {
+    const sort = new URLSearchParams(window.location.search).get('sort');
+    const deleted = new URLSearchParams(window.location.search).get('deleted') === '1';
+    return {
+        sort: SORTS.includes(sort) ? sort : 'newest',
+        deleted
+    };
+}
+
+//: The gallery's order as URL parameters: a shared or bookmarked link reopens the same view.
+function galleryParams(sort, showDeleted) {
+    const params = new URLSearchParams();
+    if (sort !== 'newest') params.set('sort', sort);
+    if (showDeleted) params.set('deleted', '1');
+    return params;
+}
+
+function replaceGalleryUrl() {
+    const params = galleryParams(currentSort, showDeleted);
+    history.replaceState({ gallery: true }, '', window.location.pathname + (params.toString() ? '?' + params : ''));
+}
 
 function pinUrl(pinId) {
     const url = new URL(window.location.href);
     if (pinId) {
         url.searchParams.set('pin', pinId);
+        const params = galleryParams(currentSort, showDeleted);
+        for (const [key, value] of params) url.searchParams.set(key, value);
+        if (!params.has('sort')) url.searchParams.delete('sort');
+        if (!params.has('deleted')) url.searchParams.delete('deleted');
     } else {
         url.searchParams.delete('pin');
     }
@@ -1058,7 +1104,10 @@ function pinUrl(pinId) {
 // An image saved from another site shows its host instead of a numbered Pinterest pin id
 function openPin(pinId, replace) {
     if (openPinId === pinId) return;
-    if (!openPinId) galleryScrollY = window.scrollY;
+    if (!openPinId) {
+        galleryScrollY = window.scrollY;
+        pinOpenedHere = true;
+    }
 
     const url = pinUrl(pinId);
     if (replace) {
@@ -1080,16 +1129,50 @@ function closePin() {
 
 function showGallery() {
     // Leaving the pin from the page itself goes Back rather than forward: the gallery entry
-    // is already behind it, and Escape must not pile up entries
+    // is already behind it, and Escape must not pile up entries. A link opened directly has
+    // no gallery behind it, so it becomes the default gallery instead of a dead end.
     closePin();
-    if (history.state && history.state.pin) {
+    if (history.state && history.state.pin && pinOpenedHere) {
         history.back();
         return;
     }
-    window.scrollTo(0, galleryScrollY);
+    replaceGalleryUrl();
+    window.scrollTo(0, 0);
 }
 
-// The tags of a pin as chips: whatever the tagger recognized, nothing when it has not run
+// The tags of a pin as chips, in the order the tagger fills them: main categories, then the
+// free words. Each value gets one dimmed colour, derived from the value itself, so the same
+// category is the same colour on every pin and the row reads as a set of labels.
+const TAG_COLORS = [
+    { bg: '#e6ecef', ink: '#3d5a66' },
+    { bg: '#edebe2', ink: '#635b3a' },
+    { bg: '#e9e6ef', ink: '#4f4666' },
+    { bg: '#e4edeb', ink: '#365b52' },
+    { bg: '#f0e7e7', ink: '#6b4444' },
+    { bg: '#e7edf2', ink: '#3a5570' },
+    { bg: '#efeee1', ink: '#5f5c30' },
+    { bg: '#ece7ef', ink: '#5a4463' }
+];
+
+function tagColor(text) {
+    const value = String(text).toLowerCase();
+    let hash = 0;
+    for (let i = 0; i < value.length; i++) {
+        hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
+    }
+    return TAG_COLORS[hash % TAG_COLORS.length];
+}
+
+function tagChip(text) {
+    const chip = document.createElement('span');
+    chip.className = 'pin-tag';
+    const colour = tagColor(text);
+    chip.style.setProperty('--tag-bg', colour.bg);
+    chip.style.setProperty('--tag-ink', colour.ink);
+    chip.textContent = text;
+    return chip;
+}
+
 function renderPinTags(tags) {
     pinTags.innerHTML = '';
     const chips = document.createElement('div');
@@ -1111,15 +1194,15 @@ function renderPinTags(tags) {
         tags.outfit_top,
         tags.outfit_bottom,
         tags.shoes !== 'none' ? tags.shoes : '',
-        tags.outfit_layers ? `${tags.outfit_layers} layers` : '',
-        ...(tags.tags || [])
+        tags.outfit_layers ? `${tags.outfit_layers} layers` : ''
     ].filter(Boolean);
 
     for (const text of values) {
-        const chip = document.createElement('span');
-        chip.className = 'pin-tag';
-        chip.textContent = text;
-        chips.appendChild(chip);
+        chips.appendChild(tagChip(text));
+    }
+
+    for (const text of tags.tags || []) {
+        chips.appendChild(tagChip(text));
     }
 }
 
@@ -1176,6 +1259,69 @@ let lastSimilar = [];
 
 function currentSimilar() {
     return lastSimilar;
+}
+
+// ---- similar pins on the pin page ------------------------------------------------
+// The same masonry as the gallery, one column narrower: the picture owns the first column,
+// so its cards fill the columns right of it and drop under it once they run past its bottom.
+// The column width is the gallery's and every card is measured in its final width right
+// away, so the layout does not wait for the pictures to load.
+function similarCardWidth() {
+    return (similarGallery.clientWidth - GAP * (similarColumns - 1)) / similarColumns;
+}
+
+function resetSimilar() {
+    similarColumns = Math.max(1, getColumnCount() - 1);
+
+    // The picture keeps the gallery's column width; the masonry takes the rest of the row.
+    // The cards then follow the width that is actually there, never one guessed from the
+    // gallery: the pin page has its own padding and its own column count.
+    pinMain.style.width = getColumnWidth() + 'px';
+
+    similarHeights = new Array(similarColumns).fill(0);
+    similarGallery.innerHTML = '';
+    similarGallery.style.height = '0px';
+}
+
+function layoutSimilar(items) {
+    const colWidth = similarGallery.clientWidth
+        ? similarCardWidth()
+        : Math.max(MIN_COL_WIDTH, getColumnWidth());
+    similarHeights = new Array(similarColumns).fill(0);
+    similarGallery.innerHTML = '';
+
+    const fragment = document.createDocumentFragment();
+    const cards = items.map(item => {
+        const card = renderSimilarCard(item);
+        card.style.width = colWidth + 'px';
+        card.style.transform = 'translate(0, 0)';
+        card.style.opacity = '0';
+        return card;
+    });
+    for (const card of cards) fragment.appendChild(card);
+    similarGallery.appendChild(fragment);
+
+    // One batched read of every card height, then one batched write of every position
+    const heights = cards.map(card => {
+        const image = card.querySelector('img');
+        const photoHeight = image.naturalWidth
+            ? image.naturalHeight * (colWidth / image.naturalWidth)
+            : colWidth * 1.3;
+        return photoHeight + card.querySelector('.pin-info').offsetHeight;
+    });
+
+    cards.forEach((card, i) => {
+        let column = 0;
+        for (let c = 1; c < similarColumns; c++) {
+            if (similarHeights[c] < similarHeights[column]) column = c;
+        }
+        card.style.transform = `translate(${column * (colWidth + GAP)}px, ${similarHeights[column]}px)`;
+        card.style.transition = 'opacity 0.3s ease';
+        card.style.opacity = '1';
+        similarHeights[column] += heights[i] + GAP;
+    });
+
+    similarGallery.style.height = Math.max(0, ...similarHeights) + 'px';
 }
 
 async function renderPinPage(pinId) {
@@ -1254,15 +1400,34 @@ async function renderPinPage(pinId) {
 
     lastSimilar = items;
     similarTitle.textContent = items.length ? 'Similar' : 'Nothing similar yet';
-    similarGrid.innerHTML = '';
-    for (const item of items) {
-        similarGrid.appendChild(renderSimilarCard(item));
+    resetSimilar();
+    layoutSimilar(items);
+
+    // The picture arrived with the cards: its height is what decides where a short row of
+    // cards ends and the rest continue under it
+    const big = pinMain.querySelector('.pin-main-image');
+    if (big) {
+        const relayout = () => layoutSimilar(lastSimilar);
+        if (big.complete) relayout();
+        else big.addEventListener('load', relayout, { once: true });
     }
 }
 
-// Keep the page in step with Back/Forward: the address decides what is on screen
+// Keep the page in step with Back/Forward: the address decides what is on screen. A different
+// sort in it means the reader went back to a gallery with another order, so that order comes
+// back too.
 function syncPinFromUrl() {
-    const pinId = new URLSearchParams(window.location.search).get('pin');
+    const params = new URLSearchParams(window.location.search);
+    const pinId = params.get('pin');
+    const wanted = sortFromUrl();
+
+    if (wanted.sort !== currentSort || wanted.deleted !== showDeleted) {
+        currentSort = wanted.sort;
+        showDeleted = wanted.deleted;
+        syncSortButtons();
+        if (!pinId) resetGallery();
+    }
+
     if (pinId && pinId !== openPinId) {
         renderPinPage(pinId);
     } else if (!pinId) {
@@ -1273,8 +1438,16 @@ function syncPinFromUrl() {
 
 window.addEventListener('popstate', syncPinFromUrl);
 
+// The gallery's order is in the URL: a link with ?sort=oldest opens in that order, and a pin
+// link keeps it for the Return button.
+const startSort = sortFromUrl();
+currentSort = startSort.sort;
+showDeleted = startSort.deleted;
+syncSortButtons();
+
 // A pin link opens the pin page straight away, before the gallery has finished loading
 if (new URLSearchParams(window.location.search).get('pin')) {
+    pinOpenedHere = false;
     renderPinPage(new URLSearchParams(window.location.search).get('pin'));
 }
 

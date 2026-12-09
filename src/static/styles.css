@@ -326,9 +326,10 @@ header h1 {
     background: #e60023;
 }
 
-/* Pin page: /?pin=<pin_id> — the pin on the left, what is similar to it to the right and
-   below. The grid is one wrapping layout, so a narrow screen simply puts the picture on top
-   and the similar cards under it. */
+/* Pin page: /?pin=<pin_id> — the categories in a bar under the header, the pin in the left
+   column and its similar pins flowing around the picture and below it. The similar pins are
+   a masonry of their own (see layoutSimilar in app.js): the first column belongs to the
+   picture, so the cards start right of it and continue below once a column runs longer. */
 body.pin-open .container {
     display: none;
 }
@@ -339,53 +340,16 @@ body.pin-open .container {
     margin: 0 auto;
 }
 
-.pin-layout {
-    display: grid;
-    grid-template-columns: minmax(280px, 420px) 1fr;
-    gap: 16px;
-    align-items: start;
-}
-
-.pin-main {
-    position: sticky;
-    top: 16px;
-    background: white;
-    border-radius: 16px;
-    overflow: hidden;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.1);
-}
-
-.pin-main-image {
-    display: block;
-    width: 100%;
-    cursor: zoom-in;
-    background: #e0e0e0;
-}
-
-.pin-main-meta {
-    padding: 10px 12px;
-    font-size: 12px;
-    color: #666;
-}
-
-.pin-main-source {
-    color: #333;
-    font-weight: 500;
-    text-decoration: none;
-}
-
-.pin-main-source:hover {
-    color: #e60023;
-}
-
-.pin-side {
+.pin-bar {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
     align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-bottom: 12px;
 }
 
 .pin-back {
+    flex: none;
     padding: 6px 14px;
     border-radius: 20px;
     border: 2px solid #e0e0e0;
@@ -413,44 +377,86 @@ body.pin-open .container {
     gap: 6px;
 }
 
+/* One colour per category value, dimmed so a row of them reads as labels rather than as a
+   stop sign: the same word always gets the same colour (tagColor in app.js) */
 .pin-tag {
     padding: 2px 10px;
     border-radius: 12px;
-    background: #eef1f5;
-    color: #4a5568;
     font-size: 12px;
     line-height: 1.7;
+    color: var(--tag-ink, #4a5568);
+    background: var(--tag-bg, #eef1f5);
+}
+
+.pin-tag--empty {
+    --tag-bg: #f1f1f1;
+    --tag-ink: #9aa0a6;
+}
+
+.pin-layout {
+    display: grid;
+    grid-template-columns: minmax(280px, 420px) 1fr;
+    gap: 0 16px;
+    align-items: start;
+}
+
+.pin-main {
+    grid-column: 1;
+    background: white;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+    margin-bottom: 16px;
+}
+
+.pin-main-image {
+    display: block;
+    width: 100%;
+    cursor: zoom-in;
+    background: #e0e0e0;
+}
+
+.pin-main-meta {
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #666;
+}
+
+.pin-main-source {
+    color: #333;
+    font-weight: 500;
+    text-decoration: none;
+}
+
+.pin-main-source:hover {
+    color: #e60023;
 }
 
 .pin-similar-title {
-    grid-column: 1 / -1;
-    margin: 8px 0 -4px;
+    grid-column: 2;
+    margin: 0 0 12px;
     font-size: 16px;
     font-weight: 600;
     color: #333;
 }
 
-/* The similar pins keep the card looks of the gallery; only the placement differs */
-.similar-grid {
-    grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
-    gap: 16px;
-    align-items: start;
-}
-
-.similar-grid .pin-card {
+/* Positioned by app.js, like the main gallery: a card goes into whichever column is shortest */
+.pin-masonry {
+    grid-column: 2;
     position: relative;
-    width: auto;
+    width: 100%;
 }
 
+/* One column: the picture on top, everything else under it */
 @media (max-width: 720px) {
     .pin-layout {
         grid-template-columns: 1fr;
     }
 
-    .pin-main {
-        position: static;
+    .pin-main,
+    .pin-similar-title,
+    .pin-masonry {
+        grid-column: 1;
     }
 }
 
