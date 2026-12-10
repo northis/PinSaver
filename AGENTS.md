@@ -144,6 +144,11 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 - Frontend is vanilla JS/CSS/HTML with no bundler and no npm; `src/static/` is served as-is and CSS/JS
   URLs are cache-busted with `?v=<version>` by the `/` route in `server.py`.
 - New API routes go into `src/server.py` with a docstring, and the README API table gets a row.
+- The gallery's filter lives in the URL (`?tag=<word>`), like its sort: the page never keeps
+  filter state of its own that a reload would lose, and the pin page's free words are the way
+  into it. One tag at a time; `/api/pins` filters on it and `/api/tags` lists the words.
+- Deleting a pin removes the image's rows (`pin_tags`, `face`, `face_person`, `jobs`) only
+  with its **last** pin: two pins share one file id, and the description is keyed by it.
 - `src/images.py` decides what a downloaded image is stored as: the format comes from the bytes, never
   from the extension of the link, and HEIC/HEIF is converted to JPEG (the HEIC is kept next to it, and
   `/images` converts a legacy `.heic` on the fly).

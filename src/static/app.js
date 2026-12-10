@@ -142,7 +142,7 @@ async function loadMoreForCarousel() {
     carouselLoading = true;
 
     try {
-        const response = await fetch(`/api/pins?offset=${offset}&limit=${BATCH_SIZE}&sort=${currentSort}&deleted=${showDeleted}`);
+        const response = await fetch(`/api/pins?offset=${offset}&limit=${BATCH_SIZE}&sort=${currentSort}&deleted=${showDeleted}&tag=${encodeURIComponent(currentTag)}`);
         const data = await response.json();
 
         totalPins = data.total;
@@ -413,7 +413,7 @@ async function loadPins() {
     const request = requestId;
 
     try {
-        const response = await fetch(`/api/pins?offset=${offset}&limit=${BATCH_SIZE}&sort=${currentSort}&deleted=${showDeleted}`);
+        const response = await fetch(`/api/pins?offset=${offset}&limit=${BATCH_SIZE}&sort=${currentSort}&deleted=${showDeleted}&tag=${encodeURIComponent(currentTag)}`);
         const data = await response.json();
 
         // The order changed while this batch was in flight: it answers the old question
@@ -1111,6 +1111,47 @@ if (saveFileInput) {
     saveFileInput.addEventListener('change', uploadImageFile);
 }
 
+// ---- tag filter --------------------------------------------------------------
+// `?tag=<word>` shows the pins whose description has that word. One tag at a time, and the
+// header says which: the cross clears it. Sorting, Deleted and paging keep working with it,
+// because the filter travels to the server with every page request.
+
+//: The colour of a tag, the same one its chip gets on a pin page.
+function tagChipColours(text) {
+    const colour = tagColor(text);
+    return { bg: colour.bg, ink: colour.ink };
+}
+
+function showTagFilter() {
+    const filter = document.getElementById('tagFilter');
+    if (!filter) return;
+    if (!currentTag) {
+        filter.hidden = true;
+        return;
+    }
+    const word = document.getElementById('tagFilterWord');
+    const colour = tagChipColours(currentTag);
+    filter.hidden = false;
+    word.textContent = `#${currentTag}`;
+    word.style.setProperty('--tag-bg', colour.bg);
+    word.style.setProperty('--tag-ink', colour.ink);
+}
+
+function setTag(tag, replace) {
+    const next = String(tag || '');
+    if (next === currentTag) return;
+    currentTag = next;
+    showTagFilter();
+    const params = galleryParams(currentSort, showDeleted);
+    const url = window.location.pathname + (params.toString() ? '?' + params : '');
+    if (replace) history.replaceState({ gallery: true }, '', url);
+    else history.pushState({ gallery: true }, '', url);
+    window.scrollTo(0, 0);
+    resetGallery();
+}
+
+document.getElementById('tagFilterClear')?.addEventListener('click', () => setTag(''));
+
 // ---- pin page ----------------------------------------------------------------
 // `/?pin=<pin_id>&sort=<order>` opens one pin: the picture on the left, its similar images
 // flowing to its right and below. The address changes with history.pushState, so Back returns
@@ -1128,15 +1169,22 @@ let galleryScrollY = 0;
 //: The pin page was opened from this gallery: Back returns there instead of reloading it.
 let pinOpenedHere = false;
 
+//: The one tag the gallery is filtered by, from `?tag=`: one at a time, empty for every pin.
+let currentTag = '';
+
 //: Every sort the gallery offers; the pin page carries it so returning keeps the order.
 const SORTS = ['newest', 'oldest', 'top', 'random'];
 
+function tagFromUrl() {
+    return new URLSearchParams(window.location.search).get('tag') || '';
+}
+
 function sortFromUrl() {
-    const sort = new URLSearchParams(window.location.search).get('sort');
-    const deleted = new URLSearchParams(window.location.search).get('deleted') === '1';
+    const params = new URLSearchParams(window.location.search);
+    const sort = params.get('sort');
     return {
         sort: SORTS.includes(sort) ? sort : 'newest',
-        deleted
+        deleted: params.get('deleted') === '1',
     };
 }
 
@@ -1145,6 +1193,7 @@ function galleryParams(sort, showDeleted) {
     const params = new URLSearchParams();
     if (sort !== 'newest') params.set('sort', sort);
     if (showDeleted) params.set('deleted', '1');
+    if (currentTag) params.set('tag', currentTag);
     return params;
 }
 
@@ -1232,8 +1281,18 @@ function tagColor(text) {
     return TAG_COLORS[hash % TAG_COLORS.length];
 }
 
-function tagChip(text) {
-    const chip = document.createElement('span');
+function tagChip(text, filterable) {
+    const chip = document.createElement(filterable ? 'button' : 'span');
+    if (filterable) {
+        chip.type = 'button';
+        // The word opens the gallery filtered by it; the pin page is left behind, so Back
+        // returns there rather than to a page that no longer matches the filter
+        chip.onclick = () => {
+            const url = `/?tag=${encodeURIComponent(text)}`;
+            window.location.assign(url);
+        };
+        chip.title = `Show every pin tagged ${text}`;
+    }
     chip.className = 'pin-tag';
     const colour = tagColor(text);
     chip.style.setProperty('--tag-bg', colour.bg);
@@ -1271,7 +1330,7 @@ function renderPinTags(tags) {
     }
 
     for (const text of tags.tags || []) {
-        chips.appendChild(tagChip(text));
+        chips.appendChild(tagChip(text, true));
     }
 }
 
@@ -1612,8 +1671,13 @@ function syncPinFromUrl() {
     const params = new URLSearchParams(window.location.search);
     const pinId = params.get('pin');
     const wanted = sortFromUrl();
+    const wantedTag = tagFromUrl();
+    const tagChanged = wantedTag !== currentTag;
 
-    if (wanted.sort !== currentSort || wanted.deleted !== showDeleted) {
+    if (tagChanged) currentTag = wantedTag;
+    showTagFilter();
+
+    if (wanted.sort !== currentSort || wanted.deleted !== showDeleted || tagChanged) {
         currentSort = wanted.sort;
         showDeleted = wanted.deleted;
         syncSortButtons();
@@ -1632,20 +1696,24 @@ function syncPinFromUrl() {
 
 window.addEventListener('popstate', syncPinFromUrl);
 
-// The gallery's order is in the URL: a link with ?sort=oldest opens in that order, and a pin
-// link keeps it for the Return button.
+// The gallery's order and the tag it is filtered by live in the URL: a link with ?sort=oldest
+// opens in that order, ?tag=anime opens the pins with that word, and a pin link keeps both for
+// the Return button.
 const startSort = sortFromUrl();
 const startParams = new URLSearchParams(window.location.search);
 currentSort = startSort.sort;
 showDeleted = startSort.deleted;
+currentTag = tagFromUrl();
 syncSortButtons();
+showTagFilter();
 
 // A pin link opens the pin page straight away, before the gallery has finished loading. It
-// still has a gallery behind it: an order in the address loads that gallery under the pin,
-// so going back never lands on a gallery with another order.
+// still has a gallery behind it: an order or a tag in the address loads that gallery under the
+// pin, so going back never lands on a gallery with another view.
 const startPinId = startParams.get('pin');
 if (startPinId) {
-    pinOpenedHere = Boolean(startParams.get('sort') || startParams.get('deleted'));
+    pinOpenedHere = Boolean(startParams.get('sort') || startParams.get('deleted')
+                            || startParams.get('tag'));
     if (pinOpenedHere) {
         requestId += 1;
         resetGallery();

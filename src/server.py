@@ -219,32 +219,37 @@ def get_pins(
     offset: int = Query(0, ge=0, description="Number of pins to skip"),
     limit: int = Query(50, ge=1, le=100, description="Number of pins to return"),
     sort: str = Query("newest", description="Sort order: newest, oldest, top, random, or deleted"),
-    deleted: bool = Query(False, description="Show only deleted pins")
+    deleted: bool = Query(False, description="Show only deleted pins"),
+    tag: str = Query("", description="Show only pins whose description has this tag"),
 ):
     """
     Get paginated list of pins with configurable sort order.
-    
+
     Args:
         offset: Number of pins to skip.
         limit: Number of pins to return (max 100).
         sort: Sort order - 'newest' (default), 'oldest', 'top', 'random', or 'deleted'.
         deleted: If True, show only deleted pins.
-    
+        tag: If given, only pins whose description has this word (`pin_tags.tags`).
+
     Returns:
         Dictionary with pins array and total count.
     """
     conn = get_db_connection()
     cursor = conn.cursor()
-    
-    # Filter by deleted status
-    if deleted:
-        where_clause = "WHERE is_deleted = 1"
-    else:
-        where_clause = ""
-    
-    cursor.execute(f"SELECT COUNT(*) as total FROM pins {where_clause}")
+
+    conditions = ["is_deleted = 1"] if deleted else []
+    params: list = []
+    if tag:
+        # The words are stored as a JSON list, and a pin can be pasted into several lists:
+        # a plain LIKE on `"tag"` keeps it to the exact word and uses no LIKE wildcards
+        conditions.append("file_id IN (SELECT file_id FROM pin_tags WHERE tags LIKE ?)")
+        params.append(f'%"{tag}"%')
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    cursor.execute(f"SELECT COUNT(*) as total FROM pins {where_clause}", params)
     total = cursor.fetchone()["total"]
-    
+
     if sort == "oldest":
         order_clause = "ORDER BY source_date ASC, id ASC"
     elif sort == "random":
@@ -253,14 +258,14 @@ def get_pins(
         order_clause = "ORDER BY rating DESC, source_date DESC, id DESC"
     else:
         order_clause = "ORDER BY source_date DESC, id DESC"
-    
+
     cursor.execute(f"""
         SELECT id, pin_id, file_id, file_extension, pinterest_url, original_url, source_date, rating, is_deleted, source_url
         FROM pins
         {where_clause}
         {order_clause}
         LIMIT ? OFFSET ?
-    """, (limit, offset))
+    """, (*params, limit, offset))
     
     pins = []
     for row in cursor.fetchall():
@@ -288,6 +293,31 @@ def get_pins(
         "sort": sort,
         "has_more": offset + len(pins) < total
     }
+
+
+@app.get("/api/tags")
+def get_tags():
+    """
+    The words the archive's descriptions hold, most common first.
+
+    Only what a filter needs: the word and how many pins carry it. The gallery offers these
+    in its filter box, so the list can never name a tag nobody has.
+    """
+    conn = get_db_connection()
+    try:
+        counts: dict[str, int] = {}
+        for row in conn.execute("SELECT tags FROM pin_tags"):
+            try:
+                words = json.loads(row["tags"] or "[]")
+            except ValueError:
+                continue
+            for word in words:
+                counts[str(word)] = counts.get(str(word), 0) + 1
+    finally:
+        conn.close()
+
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return {"tags": [{"tag": word, "count": count} for word, count in ordered]}
 
 
 @app.get("/api/pins/sync")
@@ -729,6 +759,20 @@ def delete_pin(
     file_id = row["file_id"]
     
     cursor.execute("DELETE FROM pins WHERE pin_id = ?", (pin_id,))
+
+    # The image's own rows go with its last pin: two pins can share a file id, so the
+    # description, the faces and their people only leave when nothing refers to them any
+    # more. The jobs of the file go too - there is nothing left to describe.
+    cursor.execute("SELECT 1 FROM pins WHERE file_id = ? LIMIT 1", (file_id,))
+    if cursor.fetchone() is None:
+        cursor.execute(
+            "DELETE FROM face_person WHERE face_id IN (SELECT id FROM face WHERE file_id = ?)",
+            (file_id,),
+        )
+        cursor.execute("DELETE FROM face WHERE file_id = ?", (file_id,))
+        cursor.execute("DELETE FROM pin_tags WHERE file_id = ?", (file_id,))
+        cursor.execute("DELETE FROM jobs WHERE file_id = ?", (file_id,))
+
     conn.commit()
     conn.close()
     

@@ -81,6 +81,39 @@ header h1 {
     gap: 12px;
 }
 
+/* The word the gallery is filtered by: one tag at a time, dismissed with the cross */
+.tag-filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.tag-filter-word {
+    padding: 2px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--tag-bg, #eef1f5);
+    color: var(--tag-ink, #4a5568);
+}
+
+.tag-filter-clear {
+    width: 22px;
+    height: 22px;
+    border: none;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.25);
+    color: white;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.tag-filter-clear:hover {
+    background: rgba(255, 255, 255, 0.45);
+}
+
 .save-link {
     display: flex;
     gap: 6px;
@@ -386,6 +419,17 @@ body.pin-open .container {
     line-height: 1.7;
     color: var(--tag-ink, #4a5568);
     background: var(--tag-bg, #eef1f5);
+}
+
+/* A free word is a button: pressing it opens the gallery filtered by it */
+button.pin-tag {
+    border: none;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+button.pin-tag:hover {
+    filter: brightness(0.94);
 }
 
 .pin-tag--empty {
