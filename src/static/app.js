@@ -528,6 +528,10 @@ async function confirmDelete() {
     const deleteFile = document.getElementById('deleteFileCheckbox').checked;
     const pinId = pinToDelete;
 
+    // Close first and put it back only on failure: a dialog left open over a pin that is
+    // already gone reads as a delete that did not happen
+    hideDeleteModal();
+    const checkbox = document.getElementById('deleteFileCheckbox');
     try {
         const response = await fetch(`/api/pins/${pinId}?delete_file=${deleteFile}`, {
             method: 'DELETE',
@@ -535,7 +539,7 @@ async function confirmDelete() {
         });
 
         if (!response.ok) {
-            throw new Error('Failed to delete pin');
+            throw new Error(`Failed to delete pin (${response.status})`);
         }
 
         // Remove card from DOM
@@ -557,10 +561,11 @@ async function confirmDelete() {
                 fullRelayout();
             }, 300);
         }
-
-        hideDeleteModal();
     } catch (error) {
         console.error('Error deleting pin:', error);
+        // The dialog comes back with the same pin, so the reader can try again
+        showDeleteModal(pinId);
+        checkbox.checked = deleteFile;
         alert('Failed to delete pin: ' + error.message);
     }
 }
