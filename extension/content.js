@@ -27,20 +27,37 @@
      */
     async function apiRequest(path, options = {}) {
         return new Promise((resolve, reject) => {
-            chrome.runtime.sendMessage(
-                { type: 'API_REQUEST', path, options },
-                (response) => {
-                    if (chrome.runtime.lastError) {
-                        reject(new Error(chrome.runtime.lastError.message));
-                    } else if (response.success) {
-                        resolve(response.data);
-                    } else {
-                        const error = new Error(response.error);
-                        error.code = response.code;
-                        reject(error);
+            // An extension reloaded while Pinterest was open leaves this page without its
+            // bridge: `chrome.runtime` is undefined and sendMessage throws a TypeError, which
+            // reads as a save that broke rather than as a page that needs a refresh
+            const runtime = typeof chrome !== 'undefined' ? chrome.runtime : undefined;
+            if (!runtime || !runtime.id) {
+                const stale = new Error('extension was reloaded — refresh this page to save again');
+                stale.code = 'STALE_PAGE';
+                reject(stale);
+                return;
+            }
+
+            try {
+                runtime.sendMessage(
+                    { type: 'API_REQUEST', path, options },
+                    (response) => {
+                        if (runtime.lastError) {
+                            reject(new Error(runtime.lastError.message));
+                        } else if (response && response.success) {
+                            resolve(response.data);
+                        } else {
+                            const error = new Error((response && response.error) || 'no answer from the extension');
+                            error.code = response && response.code;
+                            reject(error);
+                        }
                     }
-                }
-            );
+                );
+            } catch (error) {
+                // Same cause, another shape: the port to the worker is gone
+                error.code = 'STALE_PAGE';
+                reject(error);
+            }
         });
     }
 
@@ -51,6 +68,9 @@
      * @returns {string} Message to show the user
      */
     function apiErrorMessage(error, fallback) {
+        if (error.code === 'STALE_PAGE') {
+            return 'The extension was updated — reload this page and save again.';
+        }
         if (error.code === 'NO_PERMISSION') {
             return 'Access to this server is not granted — grant it in the extension settings.';
         }

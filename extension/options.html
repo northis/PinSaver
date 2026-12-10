@@ -74,6 +74,12 @@
             color: #999;
         }
 
+        /* The extension and the archive from one repository: the older one is named in red */
+        .build-badge .behind {
+            color: #c62828;
+            font-weight: 500;
+        }
+
         .form-group {
             margin-bottom: 24px;
         }
@@ -243,6 +249,9 @@
             <span class="sep">·</span>
             <a id="buildCommit" target="_blank" rel="noopener noreferrer" hidden></a>
             <span id="buildNote" class="muted">checking server...</span>
+        </div>
+        <div class="build-badge">
+            <span id="serverVersion" class="muted"></span>
         </div>
 
         <div class="form-group">

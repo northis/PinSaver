@@ -87,27 +87,27 @@ def release_tag() -> str:
     next one belongs to that release. Reporting the stale `__version__` instead would point
     the badge at a release the code never had.
 
-    `PINSAVER_VERSION` (the build argument `update.ps1` passes) wins because the image has
-    no git. When it names a release this checkout is *behind* — a `docker compose up` that
-    reused an image built from an older commit — the commit's own release is taken instead:
-    the tag and the commit on the badge must name the same code.
+    `PINSAVER_VERSION` (the build argument `update.ps1` passes) is the fallback for an image
+    whose `.git` came without its refs, and only then: the release this code belongs to is
+    what the shipped refs say. When none of the three can answer, `__version__` does.
 
     Returns:
         Tag with the `v` prefix.
     """
     described = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
-    pinned = os.getenv("PINSAVER_VERSION")
-
-    if not pinned:
-        return described or f"v{__version__}"
-
-    tag = pinned if pinned.startswith("v") else f"v{pinned}"
-    # A build argument that lags the code is an image reused by `docker compose up`: trust
-    # the commit, so the tag on the badge names the code the commit link shows
-    head = head_commit()
-    if described and head and os.getenv("PINSAVER_COMMIT") != head:
+    if described:
         return described
-    return tag
+
+    # No git binary (the image, or a copy of it): the highest release tag of the shipped refs
+    known = tags()
+    if known:
+        return known[0]
+
+    pinned = os.getenv("PINSAVER_VERSION")
+    if not pinned:
+        return f"v{__version__}"
+
+    return pinned if pinned.startswith("v") else f"v{pinned}"
 
 
 def head_commit(git_dir: Path | None = None) -> str | None:
@@ -163,6 +163,44 @@ def head_commit(git_dir: Path | None = None) -> str | None:
     return None
 
 
+def tags() -> list[str]:
+    """
+    Every release tag this copy can see, newest first.
+
+    Read the same two ways `head_commit` reads HEAD: the `refs/tags` files when git is there
+    (or the refs were shipped), and `packed-refs` when they were packed. The image carries no
+    git binary and a trimmed `.git`, so the release it reports comes from here - and a tag
+    that was fetched after the image was built is simply not in it.
+    """
+    git_dir = REPO_ROOT / ".git"
+    found: dict[str, str] = {}
+
+    for path in sorted((git_dir / "refs" / "tags").glob("v*")):
+        try:
+            found[path.name] = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+
+    try:
+        for line in (git_dir / "packed-refs").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#") or line.startswith("^") or not line.strip():
+                continue
+            sha, _, name = line.partition(" ")
+            if name.strip().startswith("refs/tags/v"):
+                found.setdefault(name.strip()[len("refs/tags/"):], sha.strip())
+    except OSError:
+        pass
+
+    return [name for name, _ in sorted(found.items(), key=_tag_order, reverse=True)]
+
+
+def _tag_order(item: tuple[str, str]) -> tuple[tuple[int, ...], str]:
+    """Sort key for a tag: its number as a tuple, so v3.10.0 comes after v3.9.0."""
+    name, _ = item
+    numbers = tuple(int(part) for part in re.findall(r"\d+", name)) or (0,)
+    return numbers, name
+
+
 def build_info() -> dict:
     """
     Collect version, commit and repository links for the running checkout.
@@ -189,6 +227,7 @@ def build_info() -> dict:
         dirty = bool(git("status", "--porcelain"))
 
     tag = release_tag()
+    tag_url = f"{repo_url}/releases/tag/{tag}"
 
     return {
         "version": tag.removeprefix("v"),

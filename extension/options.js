@@ -172,6 +172,30 @@ async function renderSaveLog() {
  * The extension and the server share one repository, so the commit served
  * here is the revision the extension was loaded from.
  */
+//: The extension's own release, from its manifest: chrome.runtime is what tells the options
+//: page which version was installed, and it is the one Chrome shows in chrome://extensions.
+const EXTENSION_VERSION = chrome.runtime.getManifest().version;
+
+/**
+ * Show the two versions side by side and say which one is behind.
+ * Both come from one repository, so a difference means one of them was not updated.
+ * @param {Object} info - Answer of `/api/version`
+ */
+function renderVersions(info) {
+    const versions = document.getElementById('serverVersion');
+    if (!versions) return;
+
+    const ours = EXTENSION_VERSION;
+    const theirs = String(info.version || '');
+    const behind = versionAtLeast(theirs, ours) && !versionAtLeast(ours, theirs);
+
+    versions.textContent = `extension ${ours} · archive ${theirs || '?'}`;
+    versions.title = behind
+        ? 'The extension is older than the archive: reload it from chrome://extensions'
+        : 'The extension is as new as the archive';
+    versions.classList.toggle('behind', behind);
+}
+
 async function loadBuildInfo() {
     const commitLink = document.getElementById('buildCommit');
     const noteEl = document.getElementById('buildNote');
@@ -198,6 +222,10 @@ async function loadBuildInfo() {
         ].filter(Boolean).join(', ');
         commitLink.hidden = false;
         noteEl.hidden = true;
+
+        // The badge is the archive's version; the extension has its own, from its manifest,
+        // and both are installed from the same repository: name the one that is behind
+        renderVersions(info);
 
         // An older archive answers the image routes with 404: say so instead of letting a
         // save fail silently
