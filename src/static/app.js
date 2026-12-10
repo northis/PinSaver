@@ -1454,7 +1454,6 @@ function similarImageLoaded(card, index) {
 async function loadSimilarPage() {
     if (similarLoading || !similarHasMore || openPinId === null) return;
     similarLoading = true;
-    similarTitle.textContent = lastSimilar.length ? 'Similar — loading…' : 'Looking for similar pins…';
     const token = pinPageToken;
 
     let data;

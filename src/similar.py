@@ -17,6 +17,7 @@ new pin.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
 
@@ -130,14 +131,14 @@ def _has_image(file_id: str, extension: str) -> bool:
     page, and a `stat` per candidate per page is what the first version spent its time on.
     `repair_images.py` or a manual delete shows up on the next start, not mid-request.
     """
-    known = _has_image.cache.get(file_id)
+    known = _has_image.cache.get((str(get_originals_path()), file_id))
     if known is None:
         originals = get_originals_path()
         known = (originals / f"{file_id}.{extension}").is_file() or any(
             (originals / f"{file_id}.{suffix}").is_file()
             for suffix in describe.IMAGE_SUFFIXES
         )
-        _has_image.cache[file_id] = known
+        _has_image.cache[(str(originals), file_id)] = known
     return known
 
 
@@ -164,41 +165,49 @@ def ranked(conn: sqlite3.Connection, file_id: str) -> list[dict]:
     # One matrix of every face in the archive against the pin's faces: a loop over images, with
     # a product each, was the whole cost of the request
     face_scores = _face_scores(conn, file_id)
+    _last_face_scores.update(face_scores)
     marks.append(("faces", time.perf_counter()))
 
-    # Only the tags are read here: the pins are joined where they are needed, because an image
-    # with no tags and no face has nothing to score anyway
+    # Only the pins are read here: their tags are joined for the score and for nothing else,
+    # because an image with neither tags nor a face has nothing to score anyway
     rows = conn.execute(
         """
-        SELECT file_id, scene, media_kind, pose, outfit_top, outfit_bottom, shoes, embedding
-        FROM pin_tags
-        WHERE file_id != ?
+        SELECT p.file_id AS file_id, p.pin_id AS pin_id,
+               t.scene AS scene, t.media_kind AS media_kind, t.pose AS pose,
+               t.outfit_top AS outfit_top, t.outfit_bottom AS outfit_bottom,
+               t.shoes AS shoes, t.embedding AS embedding
+        FROM pins p LEFT JOIN pin_tags t ON t.file_id = p.file_id
+        WHERE p.file_id != ?
         """,
         (file_id,),
     ).fetchall()
     marks.append(("rows", time.perf_counter()))
 
-    # Everyone in one embedding matrix, one product against the pin's vector: the per-image
-    # loop, a `from_bytes` and a dot product each, is where the time went
+    # Every described image in one embedding matrix, one product against the pin's vector: the
+    # per-image loop, a `from_bytes` and a dot product each, is where the time went
     scored = []
-    cosines = None
-    if rows and vector is not None:
-        width = len(vector)
-        vectors = [embedder.from_bytes(row["embedding"]) for row in rows]
-        others = embeds.matrix(
-            [item if item is not None else np.zeros(0, np.float32) for item in vectors], width
-        )
-        cosines = others @ vector
+    cosines: dict[str, float] = {}
+    if vector is not None:
+        described = [row for row in rows if row["embedding"] is not None]
+        if described:
+            width = len(vector)
+            vectors = [embedder.from_bytes(row["embedding"]) for row in described]
+            others = embeds.matrix(
+                [item if item is not None else np.zeros(0, np.float32) for item in vectors],
+                width,
+            )
+            for row, cosine in zip(described, others @ vector):
+                cosines[row["file_id"]] = float(cosine)
 
-    for index, row in enumerate(rows):
+    for row in rows:
         # How alike the faces of the pin and the best face on this image are: the strongest
         # signal there is, and the one that survives a redraw into another style
         same_face = face_scores.get(row["file_id"], 0.0)
         value = FACE_WEIGHT * same_face
         why = "same person" if same_face >= faces.SAME_PERSON else ""
 
-        if cosines is not None:
-            value += EMBEDDING_WEIGHT * float(cosines[index])
+        if row["file_id"] in cosines:
+            value += EMBEDDING_WEIGHT * cosines[row["file_id"]]
 
         fields = 0
         if tags:
@@ -232,6 +241,14 @@ def _phases(marks: list[tuple[str, float]]) -> dict[str, float]:
     }
 
 
+def last_face_score(file_id: str) -> float:
+    """How alike the pin's face and the best face of that image were, in the last ranking."""
+    return _last_face_scores.get(file_id, 0.0)
+
+
+_last_face_scores: dict[str, float] = {}
+
+
 def timings() -> dict[str, float]:
     """
     Where the last `ranked` call spent its time, in milliseconds, by phase.
@@ -255,6 +272,7 @@ def similar(
     scores, so a page costs the same whether it is the first or the tenth.
     """
     _page_tags.clear()
+    _last_face_scores.clear()
     started = time.perf_counter()
     order = ranked(conn, file_id)
     ranked_at = time.perf_counter()
@@ -264,6 +282,14 @@ def similar(
     return total, cards
 
 
+def _tags_for_page(conn: sqlite3.Connection, file_id: str) -> dict | None:
+    """Tags of one image, read once and kept for the page that shows it."""
+    if file_id not in _tag_cache:
+        row = conn.execute("SELECT * FROM pin_tags WHERE file_id = ?", (file_id,)).fetchone()
+        _tag_cache[file_id] = _tags_of(row) if row is not None else None
+    return _tag_cache[file_id]
+
+
 def _page(
     conn: sqlite3.Connection, order: list[tuple[float, str, str]], offset: int, limit: int
 ) -> tuple[int, list[dict]]:
@@ -271,24 +297,44 @@ def _page(
     The cards of one slice of the ranking, and how many candidates it has in all.
 
     A candidate whose image is gone from disk is skipped here and not on every page: `total`
-    counts the ones that still have their picture, which is what the page will show. Only the
-    candidates before the window pay it, so a page costs the same wherever it is.
+    counts the ones that still have their picture, which is what the page will show.
     """
-    extensions = _image_index(conn)
+    extensions, on_disk = _archive_files(conn)
+    total = 0
     shown: list[dict] = []
-    available = 0
+    seen = 0
     for value, candidate, why in order:
         extension = extensions.get(candidate)
-        if extension is None or not _has_image(candidate, extension):
+        if extension is None or not _on_disk(candidate, extension, on_disk):
             continue
-        index = available
-        available += 1
-        if index < offset:
-            continue
-        if len(shown) >= limit:
-            break
-        shown.append(_card(conn, value, candidate, why, extension))
-    return available, [card for card in shown if card is not None]
+        index = seen
+        seen += 1
+        if offset <= index < offset + limit:
+            shown.append(_card(conn, value, candidate, why, extension))
+    return seen, [card for card in shown if card is not None]
+
+
+def _archive_files(conn: sqlite3.Connection) -> tuple[dict[str, str], set[str] | None]:
+    """
+    The stored extension of every image, and the file ids the archive folder holds.
+
+    The folder is listed once per request instead of a `stat` per candidate: once the ranking
+    itself got fast, that walk was the whole cost of a page. A folder that cannot be listed
+    (an unusual mount) comes back as None and the per-file check takes over.
+    """
+    extensions = _image_index(conn)
+    try:
+        on_disk = {entry.name.rsplit(".", 1)[0] for entry in os.scandir(get_originals_path())}
+    except OSError:
+        on_disk = None
+    return extensions, on_disk
+
+
+def _on_disk(candidate: str, extension: str, listed: set[str] | None) -> bool:
+    """Whether the image is in the folder, by the listing when there is one."""
+    if listed is not None and listed:
+        return candidate in listed
+    return _has_image(candidate, extension)
 
 
 def _card(
@@ -315,6 +361,8 @@ def _card(
         "rating": pin["rating"] or 0,
         "image_url": f"/images/{candidate}.{extension}",
         "score": round(value, 3),
+        "face_match": round(last_face_score(candidate), 3),
+        "person_match": last_face_score(candidate) >= faces.SAME_PERSON,
         "why": why,
         "tags": _page_tags[candidate],
     }
