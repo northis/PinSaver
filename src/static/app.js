@@ -1130,9 +1130,10 @@ function showTagFilter() {
         return;
     }
     const word = document.getElementById('tagFilterWord');
-    const colour = tagChipColours(currentTag);
+    const [field, value] = currentTag.includes(':') ? currentTag.split(':') : ['', currentTag];
+    const colour = tagChipColours(value);
     filter.hidden = false;
-    word.textContent = `#${currentTag}`;
+    word.textContent = field ? `${value} (${field.replace('_', ' ')})` : `#${value}`;
     word.style.setProperty('--tag-bg', colour.bg);
     word.style.setProperty('--tag-ink', colour.ink);
 }
@@ -1281,17 +1282,17 @@ function tagColor(text) {
     return TAG_COLORS[hash % TAG_COLORS.length];
 }
 
-function tagChip(text, filterable) {
-    const chip = document.createElement(filterable ? 'button' : 'span');
-    if (filterable) {
+function tagChip(text, filter) {
+    const chip = document.createElement(filter ? 'button' : 'span');
+    if (filter) {
         chip.type = 'button';
-        // The word opens the gallery filtered by it; the pin page is left behind, so Back
-        // returns there rather than to a page that no longer matches the filter
+        // Every chip is a filter of this archive: a free word, or a category as `field:value`.
+        // The pin page is left behind, so Back returns there, not to a page of this filter
         chip.onclick = () => {
-            const url = `/?tag=${encodeURIComponent(text)}`;
+            const url = `/?tag=${encodeURIComponent(filter)}`;
             window.location.assign(url);
         };
-        chip.title = `Show every pin tagged ${text}`;
+        chip.title = `Show every pin with ${text}`;
     }
     chip.className = 'pin-tag';
     const colour = tagColor(text);
@@ -1314,23 +1315,25 @@ function renderPinTags(tags) {
     }
     pinTags.classList.remove('pending');
 
+    // The fixed categories are filters too: `field:value` is what the server understands,
+    // the word is what the reader sees. A count is not a filter, so it is a label only.
     const values = [
-        tags.scene,
-        tags.media_kind,
-        tags.people_count ? `${tags.people_count} ${tags.people_count === 1 ? 'person' : 'people'}` : '',
-        tags.pose !== 'none' ? tags.pose : '',
-        tags.outfit_top,
-        tags.outfit_bottom,
-        tags.shoes !== 'none' ? tags.shoes : '',
-        tags.outfit_layers ? `${tags.outfit_layers} layers` : ''
-    ].filter(Boolean);
+        [tags.scene, `scene:${tags.scene}`],
+        [tags.media_kind, `media_kind:${tags.media_kind}`],
+        [tags.people_count ? `${tags.people_count} ${tags.people_count === 1 ? 'person' : 'people'}` : '', ''],
+        [tags.pose !== 'none' ? tags.pose : '', `pose:${tags.pose}`],
+        [tags.outfit_top, `outfit_top:${tags.outfit_top}`],
+        [tags.outfit_bottom !== 'none' ? tags.outfit_bottom : '', `outfit_bottom:${tags.outfit_bottom}`],
+        [tags.shoes !== 'none' ? tags.shoes : '', `shoes:${tags.shoes}`],
+        [tags.outfit_layers ? `${tags.outfit_layers} layers` : '', `outfit_layers:${tags.outfit_layers}`],
+    ];
 
-    for (const text of values) {
-        chips.appendChild(tagChip(text));
+    for (const [text, filter] of values) {
+        if (text) chips.appendChild(tagChip(text, filter));
     }
 
     for (const text of tags.tags || []) {
-        chips.appendChild(tagChip(text, true));
+        chips.appendChild(tagChip(text, text));
     }
 }
 

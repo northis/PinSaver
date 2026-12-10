@@ -89,6 +89,11 @@ header h1 {
     margin-top: 8px;
 }
 
+/* `display: flex` above would beat the `hidden` attribute on its own */
+.tag-filter[hidden] {
+    display: none;
+}
+
 .tag-filter-word {
     padding: 2px 10px;
     border-radius: 12px;

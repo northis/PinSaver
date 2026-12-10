@@ -214,6 +214,34 @@ def get_db_connection() -> sqlite3.Connection:
     return conn
 
 
+#: The category columns a pin page chip can name (`vision.MATCH_FIELDS` plus the layers).
+ALLOWED_CATEGORIES = (
+    "scene", "media_kind", "pose", "outfit_top", "outfit_bottom", "shoes", "outfit_layers",
+)
+
+
+def tag_condition(tag: str) -> str:
+    """
+    The SQL that keeps the pins whose description has `tag` - a word or a category.
+
+    A word is one item of `pin_tags.tags` (a JSON list), a category is one allowed column with
+    that exact value. The chips on a pin page name both, and both are filters of this archive,
+    so one query serves them.
+    """
+    field, sep, value = tag.partition(":")
+    if sep and field in ALLOWED_CATEGORIES:
+        return f"file_id IN (SELECT file_id FROM pin_tags WHERE {field} = ? AND {field} != '')"
+    return "file_id IN (SELECT file_id FROM pin_tags WHERE tags LIKE ?)"
+
+
+def tag_params(tag: str) -> list:
+    """The parameters `tag_condition` binds for `tag`."""
+    field, sep, value = tag.partition(":")
+    if sep and field in ALLOWED_CATEGORIES:
+        return [value]
+    return [f'%"{tag}"%']
+
+
 @app.get("/api/pins")
 def get_pins(
     offset: int = Query(0, ge=0, description="Number of pins to skip"),
@@ -221,6 +249,9 @@ def get_pins(
     sort: str = Query("newest", description="Sort order: newest, oldest, top, random, or deleted"),
     deleted: bool = Query(False, description="Show only deleted pins"),
     tag: str = Query("", description="Show only pins whose description has this tag"),
+    category: str = Query(
+        "", description="Show only pins whose description has this category, as field:value"
+    ),
 ):
     """
     Get paginated list of pins with configurable sort order.
@@ -231,6 +262,8 @@ def get_pins(
         sort: Sort order - 'newest' (default), 'oldest', 'top', 'random', or 'deleted'.
         deleted: If True, show only deleted pins.
         tag: If given, only pins whose description has this word (`pin_tags.tags`).
+        category: If given as `field:value` (`scene:people`, `media_kind:anime`), only pins
+            whose description has that value in that column.
 
     Returns:
         Dictionary with pins array and total count.
@@ -241,10 +274,15 @@ def get_pins(
     conditions = ["is_deleted = 1"] if deleted else []
     params: list = []
     if tag:
-        # The words are stored as a JSON list, and a pin can be pasted into several lists:
-        # a plain LIKE on `"tag"` keeps it to the exact word and uses no LIKE wildcards
-        conditions.append("file_id IN (SELECT file_id FROM pin_tags WHERE tags LIKE ?)")
-        params.append(f'%"{tag}"%')
+        conditions.append(tag_condition(tag))
+        params.extend(tag_params(tag))
+    if category:
+        field, _, value = category.partition(":")
+        if field in ALLOWED_CATEGORIES:
+            conditions.append(
+                f"file_id IN (SELECT file_id FROM pin_tags WHERE {field} = ?)"
+            )
+            params.append(value)
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
 
     cursor.execute(f"SELECT COUNT(*) as total FROM pins {where_clause}", params)
