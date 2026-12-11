@@ -67,13 +67,18 @@ def test_manifest_has_what_installability_requires() -> None:
 
 
 def test_manifest_declares_the_share_target() -> None:
-    """The system share sheet posts the link to `action`, and the worker reads the field
-    names back out of the multipart body."""
+    """The system share sheet posts the link - or the picture - to `action`, and the worker
+    reads the field names back out of the multipart body."""
     assert manifest()["share_target"] == {
         "action": "/share",
         "method": "POST",
         "enctype": "multipart/form-data",
-        "params": {"title": "title", "text": "text", "url": "url"},
+        "params": {
+            "title": "title",
+            "text": "text",
+            "url": "url",
+            "files": [{"name": "files", "accept": ["image/*"]}],
+        },
     }
 
 

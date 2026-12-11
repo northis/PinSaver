@@ -12,6 +12,7 @@
 "use strict";
 
 const SAVE_URL = "/api/pins/resolve";
+const UPLOAD_URL = "/api/pins/web/upload";
 const RESULT_URL = "/share";
 const REQUEST_HEADER = "X-PinSaver-Request";
 
@@ -21,21 +22,29 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(handleShare(event.request));
 });
 
-/* Read the shared link out of the multipart body and ask the server to save it. */
+/* Read the shared link - or the shared picture - out of the multipart body and ask the server
+   to save it. */
 async function handleShare(request) {
     /* The three fields travel as they are, never glued together: Pinterest puts the link into
        `text` and the pin's title into `title`, so only the server can tell which part is the
-       link - and a title glued to a short link used to break the lookup. */
+       link - and a title glued to a short link used to break the lookup. A shared picture
+       arrives in `files` instead, and is saved byte for byte. */
     const payload = {};
+    let files = [];
     try {
         const form = await request.formData();
         for (const name of ["url", "text", "title"]) {
             const value = form.get(name);
             payload[name] = typeof value === "string" ? value.trim() : "";
         }
+        files = form.getAll("files").filter(
+            (value) => value && typeof value !== "string" && (value.type || "").startsWith("image/")
+        );
     } catch (error) {
         return Response.redirect(`${RESULT_URL}?error=empty`, 303);
     }
+
+    if (files.length) return uploadPictures(files);
 
     if (!payload.url && !payload.text && !payload.title) {
         return Response.redirect(`${RESULT_URL}?error=empty`, 303);
@@ -67,6 +76,51 @@ async function handleShare(request) {
         );
     }
 
+    return outcome(data);
+}
+
+/* The pictures the share sheet carried: the server stores the bytes themselves, the way the
+   site's own "Upload" does. The file name stands in for the page it came from, since a
+   picture shared from the gallery has none. */
+async function uploadPictures(files) {
+    let saved = 0;
+    let last = null;
+
+    for (const file of files) {
+        let response;
+        try {
+            response = await fetch(UPLOAD_URL, {
+                method: "POST",
+                headers: {
+                    "Content-Type": file.type || "application/octet-stream",
+                    [REQUEST_HEADER]: "1",
+                    "X-PinSaver-Page-Url": encodeURIComponent(`share:${file.name || "image"}`)
+                },
+                body: file
+            });
+        } catch (error) {
+            return serverIsDown();
+        }
+
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data || typeof data !== "object") {
+            if (!data) return serverIsDown();
+            return Response.redirect(
+                `${RESULT_URL}?error=${encodeURIComponent(data.detail || "unknown")}`,
+                303
+            );
+        }
+        /* Every file goes in before the outcome: a share sheet only carries a handful, and
+           saying "saved" while the next one is still uploading would be a lie. */
+        if (data.status !== "exists") saved += 1;
+        last = data;
+    }
+
+    return outcome({ ...last, status: saved ? "uploaded" : "exists" });
+}
+
+/* The outcome page's parameters, from what the server answered */
+function outcome(data) {
     const params = new URLSearchParams({ status: data.status || "added" });
     if (data.pin_id) params.set("pin", data.pin_id);
     if (data.size) params.set("size", data.size);

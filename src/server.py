@@ -958,7 +958,9 @@ SHARE_STATES = {
     "pin_not_found": ("Pin not found", "Pinterest does not serve this pin anymore."),
     "pinterest_unavailable": ("Pinterest is not answering", "Try again in a minute."),
     "image_unavailable": ("Image unavailable", "Pinterest did not return an image for this pin."),
-    "empty": ("Nothing to save", "The share did not contain a link."),
+    "not_an_image": ("Not an image", "PinSaver cannot store this file. Try another picture."),
+    "invalid_url": ("Nothing to save", "The share did not contain a picture."),
+    "empty": ("Nothing to save", "The share did not contain a link or a picture."),
     "sw": ("The app has not updated", "Close and reopen the app, then share again."),
 }
 SHARE_START = ("PinSaver", "Share a pin from Pinterest to save it.")
@@ -984,6 +986,8 @@ def share_text(params: Mapping[str, str]) -> tuple[str, str]:
         return "Saved", f"Pin {pin} saved{suffix}."
     if status == "exists":
         return "Already in the archive", "Rating is now one higher."
+    if status == "uploaded":
+        return "Saved", f"Image {pin} saved to the archive."
     if status == "restored":
         return "Restored", f"Pin {pin} was deleted from Pinterest and is back in the archive."
     if error:

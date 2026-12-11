@@ -35,7 +35,13 @@
         "params": {
             "title": "title",
             "text": "text",
-            "url": "url"
+            "url": "url",
+            "files": [
+                {
+                    "name": "files",
+                    "accept": ["image/*"]
+                }
+            ]
         }
     }
 }

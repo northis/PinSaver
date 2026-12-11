@@ -365,9 +365,8 @@ header h1 {
 }
 
 /* Pin page: /?pin=<pin_id> — the categories in a bar under the header, the pin in the left
-   column and its similar pins flowing around the picture and below it. The similar pins are
-   a masonry of their own (see layoutSimilar in app.js): the first column belongs to the
-   picture, so the cards start right of it and continue below once a column runs longer. */
+   column and its similar pins beside it, under it once the window is too narrow for two
+   columns (see layoutSimilar in app.js). */
 body.pin-open .container {
     display: none;
 }
@@ -442,24 +441,37 @@ button.pin-tag:hover {
     --tag-ink: #9aa0a6;
 }
 
+/* The picture, the heading, then the row of cards (placed by app.js in pixels). On a wide
+   page the picture takes a column of its own (--pin-col, set by app.js) and the heading and
+   the cards move into the column beside it; on a narrow one the grid has a single column and
+   everything stacks: the cards start right under the picture, never beside it. */
 .pin-layout {
-    /* The row of similar cards is absolute (app.js positions every card) and starts right of
-       the picture; the picture and the heading keep the flow and are wrapped around it by
-       reserving the picture's height in --beside. It must be a block of its own width: all
-       its children are absolute or sized by app.js, so without this its clientWidth would
-       be 0 and every column would be computed from nothing. */
-    display: flow-root;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px 0;
     position: relative;
     width: 100%;
 }
 
+.pin-layout--beside {
+    grid-template-columns: var(--pin-col, 0px) minmax(0, 1fr);
+}
+
 .pin-main {
-    position: relative;
-    margin-bottom: 16px;
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
+    /* The picture has no column of its own on a narrow page: it takes the whole width */
+    width: 100%;
     background: white;
     border-radius: 16px;
     overflow: hidden;
     box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+}
+
+.pin-layout--beside .pin-main {
+    width: var(--pin-col, 0px);
 }
 
 .pin-main-image {
@@ -489,23 +501,32 @@ button.pin-tag:hover {
     color: #e60023;
 }
 
+/* In the column beside the picture on a wide page; above the cards on a narrow one */
 .pin-similar-title {
-    position: relative;
-    width: calc(100% - var(--beside, 0px) - 16px);
-    margin-left: calc(var(--beside, 0px) + 16px);
-    margin-bottom: 12px;
+    grid-column: 1;
+    grid-row: 2;
+    margin-bottom: 0;
     font-size: 16px;
     font-weight: 600;
     color: #333;
 }
 
-/* The row of cards: absolute, right of the picture's column, as wide as the page lets it.
-   Every card is placed by app.js, exactly like the main gallery. */
+.pin-layout--beside .pin-similar-title {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+/* The row of cards, as tall as app.js makes it. Every card is placed by app.js, exactly like
+   the main gallery. */
 .pin-masonry {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
+    grid-column: 1;
+    grid-row: 3;
+}
+
+.pin-layout--beside .pin-masonry {
+    grid-column: 2;
+    grid-row: 2;
 }
 
 /* Cards still to come: a grey slot of the same size, pulsing, so the area is never blank for
