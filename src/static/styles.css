@@ -375,6 +375,9 @@ body.pin-open .container {
     padding: 16px;
     max-width: 2400px;
     margin: 0 auto;
+    /* The cards are placed at pixel offsets that can round a fraction past the page: nothing on
+       this page is wider than the window, so that fraction must not turn into a scrollbar */
+    overflow-x: hidden;
 }
 
 .pin-bar {
@@ -441,21 +444,26 @@ button.pin-tag:hover {
     --tag-ink: #9aa0a6;
 }
 
-/* The picture, the heading, then the row of cards (placed by app.js in pixels). On a wide
-   page the picture takes a column of its own (--pin-col, set by app.js) and the heading and
-   the cards move into the column beside it; on a narrow one the grid has a single column and
-   everything stacks: the cards start right under the picture, never beside it. */
+/* The picture, then the row of cards (placed by app.js in pixels). On a wide page the picture
+   takes a column of its own (--pin-col, set by app.js) and the cards fill the column beside it;
+   on a narrow one everything stacks: the cards start right under the picture, never beside it.
+
+   The cards are absolute, so a row holding them would collapse to nothing: app.js writes their
+   height into --similar-h, and that is what keeps the page as long as the cards. */
 .pin-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto var(--similar-h, 0px);
     align-items: start;
     gap: 16px 0;
     position: relative;
     width: 100%;
 }
 
+/* Side by side everything shares one row, which is then as tall as whichever is longer */
 .pin-layout--beside {
     grid-template-columns: var(--pin-col, 0px) minmax(0, 1fr);
+    grid-template-rows: minmax(var(--similar-h, 0px), auto);
 }
 
 .pin-main {
@@ -501,32 +509,19 @@ button.pin-tag:hover {
     color: #e60023;
 }
 
-/* In the column beside the picture on a wide page; above the cards on a narrow one */
-.pin-similar-title {
-    grid-column: 1;
-    grid-row: 2;
-    margin-bottom: 0;
-    font-size: 16px;
-    font-weight: 600;
-    color: #333;
-}
-
-.pin-layout--beside .pin-similar-title {
-    grid-column: 2;
-    grid-row: 1;
-}
-
-/* The row of cards, as tall as app.js makes it. Every card is placed by app.js, exactly like
-   the main gallery. */
+/* The cards' area: the cards inside it are absolute and placed by app.js, so it has no height
+   of its own — --similar-h on the layout is what reserves theirs. It sits in the second row,
+   right under the picture, and in the picture's column when the two are side by side. */
 .pin-masonry {
     position: relative;
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 2;
+    align-self: start;
 }
 
 .pin-layout--beside .pin-masonry {
     grid-column: 2;
-    grid-row: 2;
+    grid-row: 1;
 }
 
 /* Cards still to come: a grey slot of the same size, pulsing, so the area is never blank for

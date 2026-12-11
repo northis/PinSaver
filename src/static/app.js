@@ -1161,7 +1161,6 @@ const pinPage = document.getElementById('pinPage');
 const pinLayout = document.querySelector('.pin-layout');
 const pinMain = document.getElementById('pinMain');
 const pinTags = document.getElementById('pinTags');
-const similarTitle = document.getElementById('similarTitle');
 const similarGallery = document.getElementById('similarGrid');
 
 let openPinId = null;
@@ -1426,10 +1425,12 @@ function pinPageColumnWidth() {
 
 // Where the picture and the cards go: `beside` is false when there is no room for a card next
 // to the picture, and then the picture takes the width of the page.
+//
+// Widths are floored on purpose: a card laid out at a fraction of a pixel more than its column
+// holds is a horizontal scrollbar, and the page must never have one.
 function pinPageLayout() {
-    const pageWidth = pinPageWidth();
-    const colWidth = pinPageColumnWidth();
-    // A card needs its minimum width left over; on a phone the page's own half is the bar
+    const pageWidth = Math.floor(pinPageWidth());
+    const colWidth = Math.floor(pinPageColumnWidth());
     const room = pageWidth - (colWidth + GAP);
     if (room < Math.min(MIN_COL_WIDTH, pageWidth / 2)) {
         // Nothing beside the picture, so nothing to keep narrow: cards as wide as the page
@@ -1438,13 +1439,18 @@ function pinPageLayout() {
     return { beside: true, colWidth: colWidth, room: room };
 }
 
-// The grid's two states, then the room the cards measure their columns in
-function applySimilarLayout(layout) {
-    const left = layout.beside ? layout.colWidth + GAP : 0;
+// How many cards fit in `room`, rounded down so their last column cannot spill past it
+function similarColumnCount(layout) {
+    return Math.max(1, Math.floor((layout.room + GAP) / (layout.colWidth + GAP)));
+}
+
+// The grid's two states, then the room the cards measure their columns in. The cards are
+// absolute, so the grid row that holds them has to be told their height, or the page would end
+// at the picture and the cards would hang over whatever comes next.
+function applySimilarLayout(layout, height) {
     pinLayout.classList.toggle('pin-layout--beside', layout.beside);
     if (layout.beside) pinLayout.style.setProperty('--pin-col', layout.colWidth + 'px');
-    similarGallery.style.left = left + 'px';
-    similarGallery.style.width = pinPageWidth() - left + 'px';
+    pinLayout.style.setProperty('--similar-h', `${height || 0}px`);
 }
 
 // The cards to come: a few empty slots laid out like real ones, so the area is never blank
@@ -1454,17 +1460,16 @@ let similarSkeletons = [];
 // A pin opened (or closing): nothing to place yet, but the grid already knows which shape to be
 function resetSimilar() {
     hideSimilarSkeletons();
-    applySimilarLayout(pinPageLayout());
     similarGallery.innerHTML = '';
     similarGallery.style.height = '0px';
+    applySimilarLayout(pinPageLayout(), 0);
 }
 
 function showSimilarSkeletons(count = 6) {
     hideSimilarSkeletons();
     const layout = pinPageLayout();
-    applySimilarLayout(layout);
     const colWidth = layout.colWidth;
-    const columns = Math.max(1, Math.floor((layout.room + GAP) / (colWidth + GAP)));
+    const columns = similarColumnCount(layout);
     const heights = new Array(columns).fill(0);
 
     for (let index = 0; index < count; index++) {
@@ -1483,7 +1488,9 @@ function showSimilarSkeletons(count = 6) {
         similarGallery.appendChild(slot);
         similarSkeletons.push(slot);
     }
-    similarGallery.style.height = Math.max(0, ...heights) + 'px';
+    const height = Math.max(0, ...heights);
+    similarGallery.style.height = height + 'px';
+    applySimilarLayout(layout, height);
 }
 
 function hideSimilarSkeletons() {
@@ -1499,8 +1506,7 @@ let similarHeights = [];
 function layoutSimilar() {
     const layout = pinPageLayout();
     const colWidth = layout.colWidth;
-    const columns = Math.max(1, Math.floor((layout.room + GAP) / (colWidth + GAP)));
-    applySimilarLayout(layout);
+    const columns = similarColumnCount(layout);
 
     similarCards.forEach(card => { card.style.width = colWidth + 'px'; });
 
@@ -1524,7 +1530,9 @@ function layoutSimilar() {
         heights[column] += measured[i] + GAP;
     });
 
-    similarGallery.style.height = Math.max(0, ...heights) + 'px';
+    const height = Math.max(0, ...heights);
+    similarGallery.style.height = height + 'px';
+    applySimilarLayout(layout, height);
 }
 
 // A card's picture arrived: its real height replaces the guess, and the cards move
@@ -1565,7 +1573,6 @@ async function loadSimilarPage() {
     similarHasMore = data.has_more;
     const firstIndex = lastSimilar.length;
     lastSimilar.push(...items);
-    similarTitle.textContent = lastSimilar.length ? 'Similar' : 'Nothing similar yet';
 
     const colWidth = pinPageColumnWidth();
     for (const [offset, item] of items.entries()) {
@@ -1599,7 +1606,6 @@ async function renderPinPage(pinId) {
     pinTags.textContent = '';
     pinTags.classList.remove('pending');
     renderPinTags(undefined);
-    similarTitle.textContent = 'Similar';
     lastSimilar = [];
     similarCards = [];
     similarHeights = [];
