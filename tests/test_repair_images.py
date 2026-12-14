@@ -43,9 +43,9 @@ def respond_with_payload(request: httpx.Request) -> httpx.Response:
     return httpx.Response(403)
 
 
-def repair(data_dir: Path, client: httpx.Client, dry_run: bool = False) -> dict:
+def repair(data_dir: Path, client: httpx.Client, dry_run: bool = False, force: bool = False) -> dict:
     return repair_images.repair_archive(
-        data_dir / "originals", models.get_db_path(), dry_run=dry_run, client=client
+        data_dir / "originals", models.get_db_path(), dry_run=dry_run, client=client, force=force
     )
 
 
@@ -147,10 +147,29 @@ def test_small_file_is_replaced_with_a_bigger_one(data_dir: Path) -> None:
     assert (data_dir / "originals" / f"{FILE_ID}.jpg").read_bytes() == BIG_PAYLOAD
     conn = sqlite3.connect(models.get_db_path())
     try:
-        row = conn.execute("SELECT size FROM pins").fetchone()
+        row = conn.execute("SELECT size, original_url FROM pins").fetchone()
     finally:
         conn.close()
+    # The row names the copy that is now on disk, not the thumbnail it used to point at
     assert row[0] == "1200x"
+    assert row[1] == BIG_URL
+
+
+def test_force_asks_again_about_a_file_recorded_as_full_size(data_dir: Path) -> None:
+    """A row says `orig` but the file is really the small one: only --force looks at it."""
+    add_small_row(data_dir)
+    conn = sqlite3.connect(models.get_db_path())
+    conn.execute("UPDATE pins SET original_url = ?", (ORIGINAL_URL,))
+    conn.commit()
+    conn.close()
+
+    assert repair(data_dir, client_with(bigger_only))["small"] == 0
+
+    stats = repair(data_dir, client_with(bigger_only), force=True)
+
+    assert stats["small"] == 1
+    assert stats["upgraded"] == 1
+    assert (data_dir / "originals" / f"{FILE_ID}.jpg").read_bytes() == BIG_PAYLOAD
 
 
 def test_small_file_stays_when_pinterest_has_nothing_bigger(data_dir: Path) -> None:

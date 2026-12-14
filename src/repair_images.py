@@ -20,6 +20,7 @@ next `python src/backup.py` picks it up: no separate full backup is needed.
 
     python src/repair_images.py --dry-run   # only list what is missing or small
     python src/repair_images.py             # download and write the files
+    python src/repair_images.py --force     # ask again about every image, whatever its size
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ def repair_archive(
     db_path: Path,
     dry_run: bool = False,
     client=None,
+    force: bool = False,
 ) -> dict:
     """
     Find every pin whose image file is not on disk and download it again.
@@ -49,12 +51,14 @@ def repair_archive(
         db_path: The SQLite database.
         dry_run: Only report what is missing or small.
         client: Optional download client (tests inject one with a mock transport).
+        force: Ask Pinterest again about every Pinterest image, whatever its recorded size
+            says — the answer is still only kept when it is really bigger.
 
     Returns:
         Counters: `pins` (rows looked at), `missing`, `repaired`, `failed`, `rows_updated`
-        (rows whose `file_extension` or `size` followed the downloaded copy), `small` (files
-        stored below the default size), `upgraded` (replaced with a bigger copy) and
-        `small_failed`.
+        (rows whose `file_extension`, `size` or `original_url` followed the downloaded copy),
+        `small` (files stored below the default size), `upgraded` (replaced with a bigger
+        copy) and `small_failed`.
     """
     stats = {
         "pins": 0,
@@ -96,7 +100,7 @@ def repair_archive(
             # link at all, so there is nothing to ask for a bigger copy
             pinterest = not row["source_url"]
             stored = archive.stored_size(row)
-            small = pinterest and archive.needs_larger(stored)
+            small = pinterest and (force or archive.needs_larger(stored))
 
             if present and not small:
                 continue
@@ -195,10 +199,11 @@ def download_one(conn, row, originals_path: Path, client, min_size: bool = False
         original_path = originals_path / f"{file_id}.{prepared.original_extension}"
         original_path.write_bytes(prepared.original)
 
-    # The bytes decide the format, not the row: keep `/images/` at the name on disk
+    # The bytes decide the format, not the row: keep `/images/` at the name on disk, and name
+    # the copy that is now stored — the page or the extension may have pointed at a thumbnail
     conn.execute(
-        "UPDATE pins SET file_extension = ?, size = ? WHERE file_id = ?",
-        (prepared.extension, downloaded.size, file_id),
+        "UPDATE pins SET file_extension = ?, size = ?, original_url = ? WHERE file_id = ?",
+        (prepared.extension, downloaded.size, downloaded.url, file_id),
     )
     conn.commit()
 
@@ -211,18 +216,23 @@ def main() -> None:
     """Entry point."""
 
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
-    parser.add_argument("--dry-run", action="store_true", help="only report what is missing")
+    parser.add_argument("--dry-run", action="store_true", help="only report what would change")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="ask Pinterest again about every image, even one recorded as full-size",
+    )
     args = parser.parse_args()
 
     originals_path = get_originals_path()
     db_path = get_db_path()
 
-    print("Missing image check")
+    print("Image check: missing files, and copies smaller than Pinterest has")
     print("=" * 40)
     print(f"Originals: {originals_path}")
     print(f"Database: {db_path}")
 
-    stats = repair_archive(originals_path, db_path, dry_run=args.dry_run)
+    stats = repair_archive(originals_path, db_path, dry_run=args.dry_run, force=args.force)
 
     print()
     print("Dry run, nothing changed" if args.dry_run else "Repair complete")

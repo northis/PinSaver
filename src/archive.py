@@ -304,8 +304,8 @@ def upgrade_small(conn, file_id: str, extension: str, client) -> bool:
     )
     # Two pins share one file: every row of it follows the better copy
     conn.execute(
-        "UPDATE pins SET file_extension = ?, size = ? WHERE file_id = ?",
-        (stored_extension, downloaded.size, file_id),
+        "UPDATE pins SET file_extension = ?, size = ?, original_url = ? WHERE file_id = ?",
+        (stored_extension, downloaded.size, downloaded.url, file_id),
     )
     conn.commit()
     return True
