@@ -277,8 +277,8 @@ def add_pin_from_url(
         image_path.write_bytes(prepared.content)
 
         if prepared.original:
-            # The HEIC itself stays: the site shows the JPEG, the archive keeps the
-            # original (`convert_heic.py` leaves the same pair behind).
+            # The original itself stays: the site shows the JPEG, the archive keeps what
+            # came from Pinterest (`convert_heic.py` leaves the same pair behind).
             original_path = originals_path / f"{file_id}.{prepared.original_extension}"
             original_path.write_bytes(prepared.original)
 
@@ -435,7 +435,7 @@ def _store_web_image(conn, content: bytes, image_url: str, page_url: str) -> Add
     if not image_path.exists():
         image_path.write_bytes(prepared.content)
         if prepared.original:
-            # Same pair as a HEIC pin: the site shows the JPEG, the archive keeps the original
+            # Same pair as a converted pin: the site shows the JPEG, the archive keeps the original
             original_path = originals_path / f"{file_id}.{prepared.original_extension}"
             original_path.write_bytes(prepared.original)
 

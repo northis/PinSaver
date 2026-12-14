@@ -1,30 +1,66 @@
 """
-Convert the HEIC/HEIF images already in `originals/` to JPEG.
+Convert the images already in `originals/` to JPEG.
 
-Chrome, Firefox and Edge cannot decode HEIC, so pins archived before 2.7.3 showed a blank
-card while the file itself downloaded fine. New pins are converted when they are saved
-(`archive.py`); this script fixes the files that are already on disk. It looks at the
-bytes, not at the name, so running it twice is harmless: a file that is not HEIC is left
-alone.
+The archive stores every picture as a JPEG, whatever format it arrived in: HEIC, because no
+Chromium browser can decode it (pins archived before 2.7.3 showed a blank card), and PNG,
+WebP and AVIF, because the archive keeps one format. New pins are converted when they are
+saved (`archive.py`); this script fixes the files that are already on disk. It looks at the
+bytes, not at the name, so running it twice is harmless: a file that is already a JPEG is
+left alone, and so is an animated GIF, which a JPEG would flatten.
 
     python src/convert_heic.py --dry-run          # show what would change
     python src/convert_heic.py                    # convert and update the database
-    python src/convert_heic.py --delete-originals # and remove the HEIC files
+    python src/convert_heic.py --delete-originals # and remove the converted files
 
-The HEIC originals stay next to the JPEGs by default, exactly as a pin saved after 2.7.3
-leaves them: the site shows the JPEG, the archive keeps the original.
+The originals stay next to the JPEGs by default, exactly as a pin saved after 2.7.3 leaves
+them: the site shows the JPEG, the archive keeps the original. `original_url` is never
+touched.
+
+The script name is history (`convert_heic.py` used to convert HEIC only): `update.ps1` calls
+it, so it keeps its name.
 """
 from __future__ import annotations
 
 import argparse
+import io
 import sqlite3
 from pathlib import Path
+
+from PIL import Image
 
 import images
 from models import get_db_path, get_originals_path
 
 #: Extension a converted file is stored under; the database row follows it.
 TARGET_EXTENSION = "jpg"
+
+#: Formats re-encoded as JPEG, and of those, the ones that may move in an animation.
+CONVERTIBLE_FORMATS = images.CONVERTED_FORMATS | images.JPEG_TARGET_FORMATS
+ANIMATED_FORMATS = frozenset({"png", "webp"})
+
+
+def is_convertible(data: bytes) -> bool:
+    """
+    Whether a file in `originals/` should become a JPEG.
+
+    An animated GIF or WebP keeps its frames only as it is, so it is left alone.
+    """
+    detected = images.sniff(data)
+    if detected not in CONVERTIBLE_FORMATS:
+        return False
+    if detected not in ANIMATED_FORMATS:
+        return True
+
+    try:
+        images.register_heif()
+    except images.ImageConversionError:
+        pass
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            return not getattr(image, "is_animated", False)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        # Unreadable: it still counts as a file to convert, and the conversion reports it
+        return True
 
 
 def convert_archive(
@@ -34,21 +70,22 @@ def convert_archive(
     keep_originals: bool = True,
 ) -> dict:
     """
-    Convert every HEIC/HEIF file in the originals folder to JPEG.
+    Convert every HEIC, PNG, WebP and AVIF file in the originals folder to JPEG.
 
     Each file becomes `<file_id>.jpg` next to it, the `file_extension` of its pins is
-    updated, and the HEIC file is removed only with `keep_originals=False`. A pin keeps
-    its `original_url`, so the provenance stays as it was.
+    updated, and the source file is removed only with `keep_originals=False`. The image is
+    not resized and the JPEG is written at `images.JPEG_QUALITY`. A pin keeps its
+    `original_url`, so the provenance stays as it was.
 
     Args:
         originals_path: The folder with the archived images.
         db_path: The SQLite database (missing is fine: the files are still converted).
         dry_run: Only report what would be converted.
-        keep_originals: Leave the HEIC files next to the JPEGs (the default).
+        keep_originals: Leave the original files next to the JPEGs (the default).
 
     Returns:
         Counters: `converted`, `skipped` (a JPEG already exists), `failed`,
-        `deleted` (converted and the HEIC was removed) and `rows_updated`.
+        `deleted` (converted and the original was removed) and `rows_updated`.
     """
     stats = {
         "converted": 0,
@@ -69,7 +106,7 @@ def convert_archive(
                 continue
 
             data = source.read_bytes()
-            if images.sniff(data) not in images.CONVERTED_FORMATS:
+            if not is_convertible(data):
                 continue
 
             target = source.with_suffix(f".{TARGET_EXTENSION}")
@@ -84,7 +121,7 @@ def convert_archive(
                 continue
 
             try:
-                jpeg = images.to_jpeg(data)
+                jpeg = images.reencode(data, source.suffix.lstrip("."))
             except images.ImageConversionError as error:
                 stats["failed"] += 1
                 print(f"  failed {source.name}: {error}")
@@ -125,14 +162,14 @@ def main() -> None:
     parser.add_argument(
         "--delete-originals",
         action="store_true",
-        help="remove the HEIC files after they are converted",
+        help="remove the original files after they are converted",
     )
     args = parser.parse_args()
 
     originals_path = get_originals_path()
     db_path = get_db_path()
 
-    print("HEIC to JPEG conversion")
+    print("Image to JPEG conversion")
     print("=" * 40)
     print(f"Originals: {originals_path}")
     print(f"Database: {db_path}")

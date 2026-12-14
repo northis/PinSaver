@@ -150,8 +150,11 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
 - Deleting a pin removes the image's rows (`pin_tags`, `face`, `face_person`, `jobs`) only
   with its **last** pin: two pins share one file id, and the description is keyed by it.
 - `src/images.py` decides what a downloaded image is stored as: the format comes from the bytes, never
-  from the extension of the link, and HEIC/HEIF is converted to JPEG (the HEIC is kept next to it, and
-  `/images` converts a legacy `.heic` on the fly).
+  from the extension of the link, and every picture is stored as JPEG at `JPEG_QUALITY` (95) with the
+  original kept next to it and no resizing — HEIC because no browser shows it, PNG/WebP/AVIF for one
+  format across the archive (`JPEG_TARGET_FORMATS`); GIF is left alone, a JPEG would flatten it.
+  `convert_heic.py` applies the same rule to the whole existing archive (its name is history:
+  `update.ps1` calls it). `original_url` is never rewritten.
 - A non-empty `pins.source_url` marks an image saved from another site (the extension's context menu,
   `POST /api/pins/web` for a link the archive downloads, `POST /api/pins/web/upload` for bytes the
   browser already has, `archive.add_web_image` / `add_web_image_bytes`). Everything that assumes a

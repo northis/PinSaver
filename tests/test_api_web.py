@@ -63,14 +63,16 @@ def test_image_from_another_site_is_saved(
     body = response.json()
     assert body["status"] == "added"
     assert body["pin_id"] == f"web-{body['file_id']}"
-    assert body["file_extension"] == "png"
+    assert body["file_extension"] == "jpg"
+    # The PNG stays next to the JPEG, as it came
     assert (data_dir / "originals" / f"{body['file_id']}.png").read_bytes() == download
+    assert (data_dir / "originals" / f"{body['file_id']}.jpg").read_bytes()[:3] == b"\xff\xd8\xff"
 
     pin = client.get("/api/pins").json()["pins"][0]
     assert pin["source_url"] == PAGE_URL
     assert pin["pinterest_url"] == ""
     assert pin["original_url"] == IMAGE_URL
-    assert pin["image_url"] == f"/images/{body['file_id']}.png"
+    assert pin["image_url"] == f"/images/{body['file_id']}.jpg"
 
 
 def test_the_same_image_is_saved_once(
@@ -148,8 +150,9 @@ def test_bytes_downloaded_by_the_browser_are_saved(
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "added"
-    assert body["file_extension"] == "png"
+    assert body["file_extension"] == "jpg"
     assert (data_dir / "originals" / f"{body['file_id']}.png").read_bytes() == payload
+    assert (data_dir / "originals" / f"{body['file_id']}.jpg").read_bytes()[:3] == b"\xff\xd8\xff"
 
     pin = client.get("/api/pins").json()["pins"][0]
     assert pin["source_url"] == PAGE_URL

@@ -8,6 +8,10 @@ render is converted to JPEG: on the way in (`archive.py` stores the JPEG and kee
 HEIC next to it), on the way out for files stored before 2.7.3 (`/images/{filename}`),
 and in bulk for the existing archive (`convert_heic.py`).
 
+Every picture the archive stores is a JPEG, whatever format it arrived in: PNG, WebP and
+AVIF are re-encoded the same way HEIC is (`JPEG_TARGET_FORMATS`), the original kept next to
+it. GIF is left alone, because a re-encoded GIF loses its animation.
+
 The format is always taken from the bytes, never from the URL: Pinterest does not
 guarantee that the extension of a link is the format that comes back.
 """
@@ -36,6 +40,10 @@ FORMAT_EXTENSIONS = {
 #: Formats no Chromium browser can show: the site gets a JPEG, the original is kept.
 CONVERTED_FORMATS = frozenset({"heic"})
 
+#: Formats a JPEG can hold next to the original: stored as JPEG as well, the original kept.
+#: GIF is not here: re-encoding it drops the animation.
+JPEG_TARGET_FORMATS = frozenset({"png", "webp", "avif"})
+
 #: Extensions the archive stores under another one, whatever a link calls them.
 STORED_EXTENSIONS = {"heic": "jpg", "heif": "jpg", "jpeg": "jpg"}
 
@@ -59,7 +67,7 @@ JPEG_QUALITY = 95
 #: `ftyp` brands of a HEIF still image, including the generic ones iPhone uploads use.
 HEIC_BRANDS = frozenset({
     b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs",
-    b"mif1", b"msf1",
+    b"mif1", b"msf1", b"heif",
 })
 AVIF_BRANDS = frozenset({b"avif", b"avis"})
 
@@ -181,9 +189,11 @@ def prepare(data: bytes, extension: str) -> PreparedImage:
     """
     Decide what to store for a downloaded image.
 
-    HEIC/HEIF is converted to JPEG and the HEIC itself is handed back so the archive can
-    keep it: the site shows the JPEG, the original stays on disk. Any other recognized
-    format is stored as it is, under the extension of the format the bytes actually are.
+    Every picture the archive stores is a JPEG. HEIC/HEIF is converted to JPEG and so is every
+    other format a JPEG can hold losslessly enough (see JPEG_TARGET_FORMATS): the bytes as
+    they came are handed back so the archive can keep the original next to it. The site shows
+    the JPEG, the original stays on disk, and neither is resized. A format no JPEG can take
+    (animation) is stored as it is, under the extension of the format the bytes actually are.
     Bytes that are not recognized at all are returned untouched with the extension the URL
     claimed.
 
@@ -195,7 +205,7 @@ def prepare(data: bytes, extension: str) -> PreparedImage:
         A PreparedImage to write to `originals/`.
 
     Raises:
-        ImageConversionError: the bytes are HEIC and could not be decoded.
+        ImageConversionError: the bytes could not be decoded.
     """
     detected = sniff(data)
     if detected is None:
@@ -207,6 +217,15 @@ def prepare(data: bytes, extension: str) -> PreparedImage:
             original=data,
             original_extension=FORMAT_EXTENSIONS[detected],
         )
+    if detected in JPEG_TARGET_FORMATS:
+        # Every picture the archive stores is a JPEG: the originals stay as they came, and
+        # the size does not change either, only the format.
+        return PreparedImage(
+            content=reencode(data, detected),
+            extension="jpg",
+            original=data,
+            original_extension=FORMAT_EXTENSIONS[detected],
+        )
     return PreparedImage(data, FORMAT_EXTENSIONS[detected])
 
 
@@ -214,19 +233,33 @@ def to_jpeg(data: bytes) -> bytes:
     """
     Decode HEIC/HEIF bytes and re-encode them as JPEG.
 
-    Transparency is flattened onto white, EXIF is kept, and nothing is resized: the point
-    is to make the original visible, not to shrink it.
-
     Raises:
         ImageConversionError: the bytes are not a readable HEIF image, or `pillow-heif`
             is missing from the environment.
+    """
+    return reencode(data, "heic")
+
+
+def reencode(data: bytes, extension: str = "jpg") -> bytes:
+    """
+    Re-encode an image the archive already knows as a JPEG.
+
+    Transparency is flattened onto white, EXIF is kept, and nothing is resized: the archive
+    is meant to keep the original look.
+
+    Args:
+        data: The bytes as they came from Pinterest.
+        extension: The extension of the format it was, for the error message.
+
+    Raises:
+        ImageConversionError: the bytes cannot be decoded.
     """
     register_heif()
     try:
         with Image.open(io.BytesIO(data)) as image:
             return _jpeg_bytes(image)
     except (OSError, ValueError, Image.DecompressionBombError) as error:
-        raise ImageConversionError(f"cannot convert HEIC: {error}") from error
+        raise ImageConversionError(f"cannot convert {extension}: {error}") from error
 
 
 def _jpeg_bytes(image: Image.Image) -> bytes:
