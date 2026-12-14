@@ -21,12 +21,20 @@ ORIGINAL_URL = f"https://i.pinimg.com/originals/28/a5/77/{FILE_ID}.jpg"
 PAYLOAD = b"\xff\xd8\xff\xe0not-a-real-jpeg"
 
 
-def add_row(data_dir: Path, extension: str = "jpg", original_url: str = ORIGINAL_URL) -> None:
+PIN_URL = f"https://pinterest.com/pin/4609715820662870592/"
+
+
+def add_row(
+    data_dir: Path,
+    extension: str = "jpg",
+    original_url: str = ORIGINAL_URL,
+    pinterest_url: str = PIN_URL,
+) -> None:
     conn = sqlite3.connect(models.get_db_path())
     conn.execute(
         "INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url,"
-        " source_date) VALUES (?, ?, ?, '', ?, 0)",
-        (f"pin-{extension}", FILE_ID, extension, original_url),
+        " source_date) VALUES (?, ?, ?, ?, ?, 0)",
+        (f"pin-{extension}", FILE_ID, extension, pinterest_url, original_url),
     )
     conn.commit()
     conn.close()
@@ -122,8 +130,8 @@ def add_small_row(data_dir: Path) -> None:
     conn = sqlite3.connect(models.get_db_path())
     conn.execute(
         "INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url,"
-        " source_date) VALUES (?, ?, 'jpg', '', ?, 0)",
-        (f"pin-{FILE_ID[:4]}", FILE_ID, SMALL_URL),
+        " source_date) VALUES (?, ?, 'jpg', ?, ?, 0)",
+        (f"pin-{FILE_ID[:4]}", FILE_ID, PIN_URL, SMALL_URL),
     )
     conn.commit()
     conn.close()
@@ -197,6 +205,24 @@ def test_a_good_file_is_never_downloaded_again(data_dir: Path) -> None:
         raise AssertionError("nothing should be downloaded")
 
     stats = repair(data_dir, client_with(handler))
+
+    assert stats["small"] == 0
+    assert stats["upgraded"] == 0
+
+
+def test_an_image_from_another_site_is_never_asked_about(data_dir: Path) -> None:
+    """Its file id names nothing on i.pinimg.com: asking would hand back a stranger's file."""
+    add_row(
+        data_dir,
+        original_url="https://pbs.twimg.com/media/HWXjFjpXQAETcvw?format=jpg&name=large",
+        pinterest_url="",
+    )
+    (data_dir / "originals" / f"{FILE_ID}.jpg").write_bytes(PAYLOAD)
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("nothing should be downloaded")
+
+    stats = repair(data_dir, client_with(handler), force=True)
 
     assert stats["small"] == 0
     assert stats["upgraded"] == 0

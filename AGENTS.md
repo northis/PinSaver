@@ -163,7 +163,9 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
   is stored (`orig`, `1200x`…; `web` for another site; empty means a row from before the column, and
   its `original_url` says). A file smaller than `DEFAULT_SIZE` (736x) is downloaded again — on a repeat
   save, by the background worker (`integrity.run_upgrades`, once the tag queue is empty) and by
-  `repair_images.py` — and replaced only when a bigger copy exists.
+  `repair_images.py` — and replaced only when a bigger copy exists. Only a row with a
+  `pinterest_url` is ever asked for: an image from another site has no file on i.pinimg.com, and
+  its file id would hand back a stranger's picture (`archive.is_pinterest_pin`).
 - A non-empty `pins.source_url` marks an image saved from another site (the extension's context menu,
   `POST /api/pins/web` for a link the archive downloads, `POST /api/pins/web/upload` for bytes the
   browser already has, `archive.add_web_image` / `add_web_image_bytes`). Everything that assumes a

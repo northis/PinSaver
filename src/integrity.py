@@ -69,20 +69,27 @@ def check(conn: sqlite3.Connection, log=print) -> dict:
 
 def run_upgrades(conn: sqlite3.Connection, limit: int = 20, log=print) -> int:
     """
-    Re-download up to `limit` images that are stored smaller than `archive.DEFAULT_SIZE`.
+    Re-download up to `limit` Pinterest images stored smaller than `archive.DEFAULT_SIZE`.
 
     Called by the background worker, never at start: a start must answer the site at once,
     and a minute of downloads would hold it back. Returns how many files were looked at, so
     the worker can keep asking until nothing is small any more.
 
-    The queue is the database: nothing is written but `pins.size` of a file that was
-    replaced, so a restart simply starts the next batch from the top.
+    Only Pinterest pins (`archive.is_pinterest_pin`): an image from another site has no sizes
+    behind it, and is skipped before anything is asked for.
+
+    The queue is the database: nothing is written but the row of a file that was replaced, so
+    a restart simply starts the next batch from the top.
     """
     rows = conn.execute(
-        "SELECT id, file_id, file_extension, original_url, source_url, size"
-        " FROM pins WHERE source_url = '' ORDER BY id"
+        "SELECT id, pin_id, file_id, file_extension, original_url, pinterest_url, source_url, size"
+        " FROM pins ORDER BY id"
     ).fetchall()
-    small = {row["id"] for row in rows if archive.needs_larger(archive.stored_size(row))}
+    small = {
+        row["id"]
+        for row in rows
+        if archive.is_pinterest_pin(row) and archive.needs_larger(archive.stored_size(row))
+    }
     if not small:
         return 0
 

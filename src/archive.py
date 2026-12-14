@@ -168,6 +168,17 @@ def needs_larger(size: str) -> bool:
     return size_rank(size) >= 0 and size_rank(size) < size_rank(DEFAULT_SIZE)
 
 
+def is_pinterest_pin(pin) -> bool:
+    """
+    Whether a row is a Pinterest pin: it has a link back to the pin.
+
+    Only such a row is ever downloaded again. An image saved from another site has no
+    `pinterest_url` — its `original_url` is whatever URL the page had, its file id names
+    nothing on i.pinimg.com, and asking i.pinimg.com about it would hand back a stranger's file.
+    """
+    return bool(pin["pinterest_url"])
+
+
 def stored_size(pin) -> str:
     """The `size` of a row: its column, else what its `original_url` says (the old rows)."""
     keys = pin.keys()

@@ -82,7 +82,7 @@ def repair_archive(
 
     try:
         rows = conn.execute(
-            "SELECT file_id, file_extension, original_url, source_url, size"
+            "SELECT file_id, file_extension, original_url, pinterest_url, source_url, size"
             " FROM pins ORDER BY id"
         ).fetchall()
 
@@ -96,9 +96,9 @@ def repair_archive(
 
             image_path = originals_path / f"{file_id}.{row['file_extension']}"
             present = image_path.is_file() and image_path.stat().st_size
-            # A third-party image has no Pinterest size behind it: `original_url` may not be a
-            # link at all, so there is nothing to ask for a bigger copy
-            pinterest = not row["source_url"]
+            # Only a Pinterest pin has sizes to ask for: an image from another site is left
+            # alone, whatever it is (its `original_url` may not even be a link)
+            pinterest = archive.is_pinterest_pin(row)
             stored = archive.stored_size(row)
             small = pinterest and (force or archive.needs_larger(stored))
 
@@ -114,7 +114,7 @@ def repair_archive(
 
             if not pinterest:
                 stats["failed"] += 1
-                print(f"  failed {image_path.name}: no Pinterest source for a full-size copy")
+                print(f"  failed {image_path.name}: not a Pinterest pin, nothing to ask for")
                 continue
             if not row["original_url"]:
                 stats["failed"] += 1
