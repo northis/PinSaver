@@ -1224,12 +1224,17 @@ def _tag_worker_loop() -> None:
 
     A locked or missing database must not kill the worker, so every failure only means the
     next poll finds nothing; a file that keeps failing is given up by `describe.run_one`.
+    Once the queue is empty, the same thread re-downloads the images stored as small
+    Pinterest copies, a batch per poll (`integrity.run_upgrades`).
     """
     while True:
+        worked = 0
         try:
             conn = describe.open_connection()
             try:
                 worked = describe.run_worker(conn, limit=10)
+                if not worked:
+                    worked = integrity.run_upgrades(conn)
             finally:
                 conn.close()
         except Exception:

@@ -52,7 +52,8 @@ def test_attribute_order_does_not_matter() -> None:
 
     assert pin.file_id == "a" * 32
     assert pin.extension == "jpg"
-    assert pin.image_url == f"https://i.pinimg.com/736x/aa/bb/cc/{'a' * 32}.jpg"
+    # The page's own URL is a thumbnail: the download starts from the original instead
+    assert pin.image_url == f"https://i.pinimg.com/originals/aa/aa/aa/{'a' * 32}.jpg"
 
 
 def test_preload_link_is_used_when_og_image_is_missing() -> None:
@@ -84,7 +85,8 @@ def test_real_pin_without_an_image_is_reported() -> None:
     assert error.value.reason == "image_unavailable"
 
 
-def test_sized_url_is_kept_when_originals_holds_a_stranger() -> None:
+def test_sized_url_is_a_thumbnail_of_the_original() -> None:
+    """The page names its own thumbnail; the file id names the picture at every size."""
     html = (
         '<meta property="og:image" content="https://i.pinimg.com/736x/aa/bb/cc/'
         + "c" * 32
@@ -97,7 +99,17 @@ def test_sized_url_is_kept_when_originals_holds_a_stranger() -> None:
     pin = pinterest.parse_pin_page(PIN_ID, html)
 
     assert pin.file_id == "c" * 32
-    assert pin.image_url == f"https://i.pinimg.com/736x/aa/bb/cc/{'c' * 32}.jpg"
+    assert pin.image_url == f"https://i.pinimg.com/originals/cc/cc/cc/{'c' * 32}.jpg"
+
+
+def test_not_found_marker_is_a_missing_pin() -> None:
+    """The generic page may say so in so many words even with no `og:url`."""
+    html = '<script>{"__typename":"PinNotFound","__isError":"PinNotFound"}</script>'
+
+    with pytest.raises(pinterest.PinLookupError) as error:
+        pinterest.parse_pin_page(PIN_ID, html)
+
+    assert error.value.reason == "pin_not_found"
 
 
 def test_originals_extension_wins_over_the_sized_one() -> None:

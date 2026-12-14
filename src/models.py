@@ -26,6 +26,10 @@ class Pin:
     #: Page the image was found on. Empty for a Pinterest pin; a pin with it is third-party
     #: and never goes back to Pinterest (`GET /api/pins/sync`).
     source_url: str = ""
+    #: Which copy of the image is stored: the kind or size of its `i.pinimg.com` URL (`orig`,
+    #: `1200x`, `736x`…), `web` for another site. Empty for the rows saved before it was
+    #: recorded — their `original_url` still says which copy it is.
+    size: str = ""
 
 
 def get_base_path() -> Path:
@@ -100,7 +104,8 @@ def init_db(db_path: Optional[Path] = None) -> None:
             source_date INTEGER,
             rating INTEGER NOT NULL DEFAULT 0,
             is_deleted INTEGER NOT NULL DEFAULT 0,
-            source_url TEXT NOT NULL DEFAULT ''
+            source_url TEXT NOT NULL DEFAULT '',
+            size TEXT NOT NULL DEFAULT ''
         )
     """)
     
@@ -170,6 +175,8 @@ def init_db(db_path: Optional[Path] = None) -> None:
         cursor.execute("ALTER TABLE pins ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0")
     if 'source_url' not in columns:
         cursor.execute("ALTER TABLE pins ADD COLUMN source_url TEXT NOT NULL DEFAULT ''")
+    if 'size' not in columns:
+        cursor.execute("ALTER TABLE pins ADD COLUMN size TEXT NOT NULL DEFAULT ''")
     
     conn.commit()
     conn.close()
@@ -208,9 +215,9 @@ def insert_pin(conn: sqlite3.Connection, pin: Pin) -> bool:
     cursor = conn.cursor()
     try:
         cursor.execute("""
-            INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url, source_date, rating, source_url)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (pin.pin_id, pin.file_id, pin.file_extension, pin.pinterest_url, pin.original_url, pin.source_date, pin.rating, pin.source_url))
+            INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url, source_date, rating, source_url, size)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (pin.pin_id, pin.file_id, pin.file_extension, pin.pinterest_url, pin.original_url, pin.source_date, pin.rating, pin.source_url, pin.size))
     except sqlite3.IntegrityError:
         # `pin_id` is unique and another request stored this pin between our lookup and
         # the insert: that is the same outcome as finding it above, not a server error

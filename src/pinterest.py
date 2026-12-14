@@ -43,6 +43,8 @@ IMAGE_URL_RE = re.compile(
     r"https://i\.pinimg\.com/([^/\"'\s]+/)?[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{2}/([0-9a-f]{32})\.(\w+)"
 )
 VIDEO_HINT_RE = re.compile(r'"isVideo"\s*:\s*true')
+#: What Pinterest's own data says about a pin id it does not have (`PinNotFound`).
+PIN_NOT_FOUND_RE = re.compile(r'"__typename"\s*:\s*"PinNotFound"')
 
 
 class PinLookupError(Exception):
@@ -313,6 +315,12 @@ def parse_pin_page(pin_id: str, html: str) -> ResolvedPin:
     """
     Pull the image out of a pin page. Pure function: no network, no database.
 
+    The page carries the pin's image as a sized URL (`736x`); the file id in it names every
+    other size on `i.pinimg.com`, so the URL is only used to learn the file id. The
+    download then starts from `/originals/` and walks down the sizes (`archive.candidates`),
+    because the largest copy is what the archive keeps — the sized URL of the page is a
+    thumbnail Pinterest chose for its layout, not the picture.
+
     Raises:
         PinLookupError: `pin_not_found` when Pinterest answered with its generic page (a pin
             id it never had gets a 200, not a 404, and no pin metadata at all), or
@@ -320,7 +328,9 @@ def parse_pin_page(pin_id: str, html: str) -> ResolvedPin:
     """
     sized = meta_content(html, "og:image") or link_href(html, "pin-image-preload")
     if not sized:
-        if not meta_content(html, "og:url"):
+        # A pin with no metadata of its own gets the generic page; the client-side data may
+        # still say so in so many words
+        if PIN_NOT_FOUND_RE.search(html) or not meta_content(html, "og:url"):
             raise PinLookupError("pin_not_found", f"pin {pin_id} has no page on Pinterest")
         raise PinLookupError("image_unavailable", "no og:image on the pin page")
 
@@ -329,8 +339,9 @@ def parse_pin_page(pin_id: str, html: str) -> ResolvedPin:
         raise PinLookupError("image_unavailable", f"unexpected image URL: {sized}")
     file_id, extension = parts
 
-    originals = originals_url(html, file_id, extension)
-    image_url = originals or sized
+    # The `/originals/` URL of this pin, when the page still offers one, is the best start;
+    # every other pin's image on the page is ignored (only the file id may match).
+    originals = originals_url(html, file_id, extension) or _pinterest_url(file_id, extension)
     if originals:
         extension = image_parts(originals)[1]
 
@@ -338,9 +349,15 @@ def parse_pin_page(pin_id: str, html: str) -> ResolvedPin:
         pin_id=pin_id,
         file_id=file_id,
         extension=extension,
-        image_url=image_url,
+        image_url=originals or sized,
         is_video=bool(VIDEO_HINT_RE.search(html)),
     )
+
+
+def _pinterest_url(file_id: str, extension: str) -> str:
+    """The `/originals/` URL a file id and an extension make, without asking a page."""
+    prefix = f"{file_id[:2]}/{file_id[2:4]}/{file_id[4:6]}"
+    return f"https://i.pinimg.com/originals/{prefix}/{file_id}.{extension}"
 
 
 def resolve_pin(pin_id: str, client: httpx.Client | None = None) -> ResolvedPin:

@@ -10,6 +10,11 @@ from them, and nothing would ever look at it again. This closes those gaps:
   - every pin's image has faces stored (a missing one is queued as a `faces` job);
   - every face belongs to a person (`face_person` is re-grouped when it does not).
 
+What cannot be queued is the image itself: a file stored as a small Pinterest copy (a 236x
+pin saved before the download chain tried the full sizes) is downloaded again, one at a time
+by the background worker (see `repair_images.py`), so the archive fills up with the biggest
+copy Pinterest has and never with the smallest.
+
 The ranking itself is computed from these tables on every request, so there is nothing else
 to rebuild. Nothing here blocks a save or a request: a missing model only means the work
 stays queued.
@@ -19,8 +24,11 @@ from __future__ import annotations
 import sqlite3
 import time
 
+import archive
 import describe
 import faces
+import repair_images
+from models import get_originals_path
 
 
 def check(conn: sqlite3.Connection, log=print) -> dict:
@@ -57,3 +65,46 @@ def check(conn: sqlite3.Connection, log=print) -> dict:
         f"({result['seconds']} s)"
     )
     return result
+
+
+def run_upgrades(conn: sqlite3.Connection, limit: int = 20, log=print) -> int:
+    """
+    Re-download up to `limit` images that are stored smaller than `archive.DEFAULT_SIZE`.
+
+    Called by the background worker, never at start: a start must answer the site at once,
+    and a minute of downloads would hold it back. Returns how many files were looked at, so
+    the worker can keep asking until nothing is small any more.
+
+    The queue is the database: nothing is written but `pins.size` of a file that was
+    replaced, so a restart simply starts the next batch from the top.
+    """
+    rows = conn.execute(
+        "SELECT id, file_id, file_extension, original_url, source_url, size"
+        " FROM pins WHERE source_url = '' ORDER BY id"
+    ).fetchall()
+    small = {row["id"] for row in rows if archive.needs_larger(archive.stored_size(row))}
+    if not small:
+        return 0
+
+    originals_path = get_originals_path()
+    looked = 0
+    client = archive.new_client()
+    try:
+        for row in rows:
+            if looked >= limit:
+                break
+            if row["id"] not in small:
+                continue
+            looked += 1
+            outcome, detail = repair_images.download_one(
+                conn, row, originals_path, client, min_size=True
+            )
+            if outcome == "upgraded":
+                log(f"PinSaver: full-size copy of {row['file_id']}: {detail}", flush=True)
+            elif outcome == "failed":
+                # The file is on disk and still served: a failure here waits for the next
+                # manual `python src/repair_images.py`, not for this loop
+                log(f"PinSaver: full-size copy of {row['file_id']} failed: {detail}", flush=True)
+    finally:
+        client.close()
+    return looked

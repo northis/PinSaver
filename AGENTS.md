@@ -155,6 +155,15 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
   format across the archive (`JPEG_TARGET_FORMATS`); GIF is left alone, a JPEG would flatten it.
   `convert_heic.py` applies the same rule to the whole existing archive (its name is history:
   `update.ps1` calls it). `original_url` is never rewritten.
+- The archive keeps the largest copy Pinterest has. `pinterest.parse_pin_page` only learns the file id
+  from the page (its `og:image` is a 736x thumbnail chosen for the layout) and hands back an
+  `/originals/` URL; `archive.candidates` then tries `originals`, `1200x`, `736x`, `564x`, `474x`,
+  `236x`, in that order, and never the URL a page or the extension sent. Pinterest serves almost no
+  `originals` any more, so `1200x` is what a picture really comes from; `pins.size` records which copy
+  is stored (`orig`, `1200x`…; `web` for another site; empty means a row from before the column, and
+  its `original_url` says). A file smaller than `DEFAULT_SIZE` (736x) is downloaded again — on a repeat
+  save, by the background worker (`integrity.run_upgrades`, once the tag queue is empty) and by
+  `repair_images.py` — and replaced only when a bigger copy exists.
 - A non-empty `pins.source_url` marks an image saved from another site (the extension's context menu,
   `POST /api/pins/web` for a link the archive downloads, `POST /api/pins/web/upload` for bytes the
   browser already has, `archive.add_web_image` / `add_web_image_bytes`). Everything that assumes a

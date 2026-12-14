@@ -119,6 +119,10 @@
 
     /**
      * Extract original image URL from the page
+     *
+     * The archive stores the biggest copy Pinterest has, and the file id names every size:
+     * so any image of the pin is only a way to learn the file id, and the URL built from it
+     * is the `/originals/` one. The page's own `736x` src is a thumbnail for its layout.
      */
     function getOriginalImageUrl() {
         // Priority 1: Find main pin image by elementtiming attribute (Story Pins)
@@ -141,54 +145,28 @@
             }
         }
 
-        // Priority 3: Find image in srcset with /originals/ (but exclude related pins)
-        const mainContainer = document.querySelector('[data-test-id="closeup-container"], [data-test-id="story-pin-image-block"]');
-        if (mainContainer) {
-            const images = mainContainer.querySelectorAll('img[srcset]');
-            for (const img of images) {
-                const srcset = img.getAttribute('srcset') || '';
-                const match = srcset.match(/(https:\/\/i\.pinimg\.com\/originals\/[^\s,]+)/);
-                if (match) {
-                    return match[1];
-                }
+        // Priority 3: the image the pin page preloads at the top (`<link as="image">`)
+        const preload = document.querySelector('link#pin-image-preload, link[as="image"][href*="pinimg.com"]');
+        if (preload) {
+            const fileInfo = extractFileId(preload.href);
+            if (fileInfo) {
+                return buildOriginalUrl(fileInfo.fileId, fileInfo.extension);
             }
         }
 
-        // Priority 4: Find any image with /originals/ in main container
-        if (mainContainer) {
-            const images = mainContainer.querySelectorAll('img[src*="pinimg.com"]');
-            for (const img of images) {
-                const src = img.src;
-                if (src.includes('/originals/')) {
-                    return src.split('?')[0];
-                }
-                // Try to construct original URL from any resolution
-                const fileInfo = extractFileId(src);
-                if (fileInfo) {
-                    return buildOriginalUrl(fileInfo.fileId, fileInfo.extension);
-                }
+        // Priority 4: any image of the pin itself, from the share sheet's data down
+        const pinImages = document.querySelectorAll(
+            '[data-test-id="closeup-image-container"] img, [data-test-id="visual-content-container"] img, [data-test-id="story-pin-image-block"] img, [data-test-id="pin"] img'
+        );
+        for (const img of pinImages) {
+            const fileInfo = extractFileId(img.src);
+            if (fileInfo) {
+                return buildOriginalUrl(fileInfo.fileId, fileInfo.extension);
             }
         }
 
-        // Fallback: Search all images with srcset containing /originals/
-        const allSrcsetImages = document.querySelectorAll('img[srcset]');
-        for (const img of allSrcsetImages) {
-            const srcset = img.getAttribute('srcset') || '';
-            const match = srcset.match(/(https:\/\/i\.pinimg\.com\/originals\/[^\s,]+)/);
-            if (match) {
-                return match[1];
-            }
-        }
-
-        // Last resort: Try to construct from any pinimg image
+        // Last resort: any pinimg image on the page
         const allImages = document.querySelectorAll('img[src*="pinimg.com"]');
-        for (const img of allImages) {
-            const src = img.src;
-            if (src.includes('/originals/')) {
-                return src.split('?')[0];
-            }
-        }
-
         for (const img of allImages) {
             const fileInfo = extractFileId(img.src);
             if (fileInfo) {

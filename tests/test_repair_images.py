@@ -37,8 +37,10 @@ def client_with(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.Cli
 
 
 def respond_with_payload(request: httpx.Request) -> httpx.Response:
-    assert str(request.url) == ORIGINAL_URL
-    return httpx.Response(200, content=PAYLOAD)
+    """The original answers; a row whose extension is not `jpg` tries it first and gets a 403."""
+    if str(request.url) == ORIGINAL_URL:
+        return httpx.Response(200, content=PAYLOAD)
+    return httpx.Response(403)
 
 
 def repair(data_dir: Path, client: httpx.Client, dry_run: bool = False) -> dict:
@@ -107,3 +109,75 @@ def test_unreachable_image_is_counted_as_failed(data_dir: Path) -> None:
     assert stats["failed"] == 1
     assert stats["repaired"] == 0
     assert not (data_dir / "originals" / f"{FILE_ID}.jpg").exists()
+
+
+#: A pin saved as the 236x copy before the chain knew the full sizes.
+SMALL_URL = f"https://i.pinimg.com/236x/28/a5/77/{FILE_ID}.jpg"
+BIG_URL = f"https://i.pinimg.com/1200x/28/a5/77/{FILE_ID}.jpg"
+BIG_PAYLOAD = b"\xff\xd8\xff\xe1the-big-one"
+SMALL_PAYLOAD = b"\xff\xd8\xff\xe0the-thumbnail"
+
+
+def add_small_row(data_dir: Path) -> None:
+    conn = sqlite3.connect(models.get_db_path())
+    conn.execute(
+        "INSERT INTO pins (pin_id, file_id, file_extension, pinterest_url, original_url,"
+        " source_date) VALUES (?, ?, 'jpg', '', ?, 0)",
+        (f"pin-{FILE_ID[:4]}", FILE_ID, SMALL_URL),
+    )
+    conn.commit()
+    conn.close()
+    (data_dir / "originals" / f"{FILE_ID}.jpg").write_bytes(SMALL_PAYLOAD)
+
+
+def bigger_only(request: httpx.Request) -> httpx.Response:
+    if str(request.url) == BIG_URL:
+        return httpx.Response(200, content=BIG_PAYLOAD)
+    return httpx.Response(403)
+
+
+def test_small_file_is_replaced_with_a_bigger_one(data_dir: Path) -> None:
+    add_small_row(data_dir)
+
+    stats = repair(data_dir, client_with(bigger_only))
+
+    assert stats["small"] == 1
+    assert stats["upgraded"] == 1
+    assert stats["rows_updated"] == 1
+    assert (data_dir / "originals" / f"{FILE_ID}.jpg").read_bytes() == BIG_PAYLOAD
+    conn = sqlite3.connect(models.get_db_path())
+    try:
+        row = conn.execute("SELECT size FROM pins").fetchone()
+    finally:
+        conn.close()
+    assert row[0] == "1200x"
+
+
+def test_small_file_stays_when_pinterest_has_nothing_bigger(data_dir: Path) -> None:
+    add_small_row(data_dir)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == SMALL_URL:
+            return httpx.Response(200, content=SMALL_PAYLOAD)
+        return httpx.Response(403)
+
+    stats = repair(data_dir, client_with(handler))
+
+    assert stats["small"] == 1
+    assert stats["upgraded"] == 0
+    assert stats["small_failed"] == 1
+    assert (data_dir / "originals" / f"{FILE_ID}.jpg").read_bytes() == SMALL_PAYLOAD
+
+
+def test_a_good_file_is_never_downloaded_again(data_dir: Path) -> None:
+    """736x is the size the archive has always kept: nothing to redo there."""
+    add_row(data_dir)
+    (data_dir / "originals" / f"{FILE_ID}.jpg").write_bytes(PAYLOAD)
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("nothing should be downloaded")
+
+    stats = repair(data_dir, client_with(handler))
+
+    assert stats["small"] == 0
+    assert stats["upgraded"] == 0
