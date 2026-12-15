@@ -39,6 +39,7 @@ def repair_archive(
     dry_run: bool = False,
     client=None,
     force: bool = False,
+    originals_only: bool = False,
 ) -> dict:
     """
     Find every pin whose image file is not on disk and download it again.
@@ -53,6 +54,8 @@ def repair_archive(
         client: Optional download client (tests inject one with a mock transport).
         force: Ask Pinterest again about every Pinterest image, whatever its recorded size
             says — the answer is still only kept when it is really bigger.
+        originals_only: Skip the rows whose `original_url` is already an `/originals/` one:
+            that is the biggest copy Pinterest has.
 
     Returns:
         Counters: `pins` (rows looked at), `missing`, `repaired`, `failed`, `rows_updated`
@@ -100,9 +103,13 @@ def repair_archive(
             # alone, whatever it is (its `original_url` may not even be a link)
             pinterest = archive.is_pinterest_pin(row)
             stored = archive.stored_size(row)
+            original = stored == "orig"
             small = pinterest and (force or archive.needs_larger(stored))
 
             if present and not small:
+                continue
+            if originals_only and original:
+                # The row points at /originals/ already: nothing bigger exists on Pinterest
                 continue
 
             if present:
@@ -222,6 +229,11 @@ def main() -> None:
         action="store_true",
         help="ask Pinterest again about every image, even one recorded as full-size",
     )
+    parser.add_argument(
+        "--originals-only",
+        action="store_true",
+        help="skip rows whose link is already an /originals/ one, the biggest copy there is",
+    )
     args = parser.parse_args()
 
     originals_path = get_originals_path()
@@ -232,7 +244,13 @@ def main() -> None:
     print(f"Originals: {originals_path}")
     print(f"Database: {db_path}")
 
-    stats = repair_archive(originals_path, db_path, dry_run=args.dry_run, force=args.force)
+    stats = repair_archive(
+        originals_path,
+        db_path,
+        dry_run=args.dry_run,
+        force=args.force,
+        originals_only=args.originals_only,
+    )
 
     print()
     print("Dry run, nothing changed" if args.dry_run else "Repair complete")

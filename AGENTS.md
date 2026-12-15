@@ -165,7 +165,8 @@ temporary directory. There is no CI, so also run `node --check` on the JS files 
   save, by the background worker (`integrity.run_upgrades`, once the tag queue is empty) and by
   `repair_images.py` — and replaced only when a bigger copy exists. Only a row with a
   `pinterest_url` is ever asked for: an image from another site has no file on i.pinimg.com, and
-  its file id would hand back a stranger's picture (`archive.is_pinterest_pin`).
+  its file id would hand back a stranger's picture (`archive.is_pinterest_pin`). `--originals-only`
+  skips a row whose link is already an `/originals/` one — nothing bigger exists.
 - A non-empty `pins.source_url` marks an image saved from another site (the extension's context menu,
   `POST /api/pins/web` for a link the archive downloads, `POST /api/pins/web/upload` for bytes the
   browser already has, `archive.add_web_image` / `add_web_image_bytes`). Everything that assumes a

@@ -51,9 +51,15 @@ def respond_with_payload(request: httpx.Request) -> httpx.Response:
     return httpx.Response(403)
 
 
-def repair(data_dir: Path, client: httpx.Client, dry_run: bool = False, force: bool = False) -> dict:
+def repair(data_dir: Path, client: httpx.Client, dry_run: bool = False, force: bool = False,
+           originals_only: bool = False) -> dict:
     return repair_images.repair_archive(
-        data_dir / "originals", models.get_db_path(), dry_run=dry_run, client=client, force=force
+        data_dir / "originals",
+        models.get_db_path(),
+        dry_run=dry_run,
+        client=client,
+        force=force,
+        originals_only=originals_only,
     )
 
 
@@ -210,8 +216,30 @@ def test_a_good_file_is_never_downloaded_again(data_dir: Path) -> None:
     assert stats["upgraded"] == 0
 
 
+def test_originals_only_passes_over_a_row_already_at_originals(data_dir: Path) -> None:
+    """Nothing on Pinterest is bigger than the original: do not ask at all."""
+    add_row(data_dir)
+    (data_dir / "originals" / f"{FILE_ID}.jpg").write_bytes(PAYLOAD)
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("nothing should be downloaded")
+
+    stats = repair(data_dir, client_with(handler), force=True, originals_only=True)
+
+    assert stats["small"] == 0
+    assert stats["upgraded"] == 0
+
+
+def test_originals_only_still_catches_a_small_row(data_dir: Path) -> None:
+    add_small_row(data_dir)
+
+    stats = repair(data_dir, client_with(bigger_only), force=True, originals_only=True)
+
+    assert stats["small"] == 1
+    assert stats["upgraded"] == 1
+
+
 def test_an_image_from_another_site_is_never_asked_about(data_dir: Path) -> None:
-    """Its file id names nothing on i.pinimg.com: asking would hand back a stranger's file."""
     add_row(
         data_dir,
         original_url="https://pbs.twimg.com/media/HWXjFjpXQAETcvw?format=jpg&name=large",
